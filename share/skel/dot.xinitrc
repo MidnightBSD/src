@@ -36,8 +36,13 @@ start_session() {
 }
 
 case $1 in
-midnight-wm|wmaker|startxfce4|gnome-shell|cinnamon-session|twm|etoile)
+midnight-wm|wmaker|startxfce4|cinnamon-session|cinnamon-session-cinnamon|\
+mate-session|gnome-session|gnome-shell|startplasma-x11|twm|etoile)
 	start_session "$1"
+	;;
+# KDE Plasma X11 session: Exec= runs startplasma-x11 through a dbus wrapper.
+*/plasma-dbus-run-session-if-needed|*/startplasma-x11)
+	start_session "$@"
 	;;
 Lumina-DE)
 	start_session start-lumina-desktop

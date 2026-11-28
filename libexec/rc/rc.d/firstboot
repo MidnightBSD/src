@@ -205,44 +205,82 @@ firstboot_start()
 				echo "Available desktops:"
 				echo "  midnight    - MidnightBSD Workspace"
 				echo "  xfce        - Xfce"
+				echo "  cinnamon    - Cinnamon"
+				echo "  mate        - MATE"
+				echo "  gnome       - GNOME (uses the GDM login screen)"
+				echo "  kde         - KDE Plasma and KDE applications"
 				echo "  windowmaker - GNUstep and Window Maker"
 				echo "Other installed desktops can be picked at the login screen with F1."
-				echo -e "\r${yellow}Which desktop would you like as the default? (midnight, xfce or windowmaker) [midnight]${lsuffix}"
+				echo -e "\r${yellow}Which desktop would you like as the default? (midnight, xfce, cinnamon, mate, gnome, kde or windowmaker) [midnight]${lsuffix}"
 				fb_read desktop || return 0
+				# desktop_pkgs: packages installed on top of
+				# midnightbsd-desktop.  session: the command
+				# ~/.xinitrc runs for the "default" session.
 				case "${desktop}" in
 				""|midnight)
 					desktop="midnight"
+					desktop_pkgs="midnight-wm"
 					session="midnight-wm"
 					;;
 				xfce)
+					desktop_pkgs="xfce"
 					session="startxfce4"
 					;;
+				cinnamon)
+					desktop_pkgs="cinnamon"
+					session="cinnamon-session-cinnamon"
+					;;
+				mate)
+					desktop_pkgs="mate-base"
+					session="mate-session"
+					;;
+				gnome)
+					desktop_pkgs="gnome"
+					session="gnome-session"
+					;;
+				kde)
+					desktop_pkgs="kde"
+					session="startplasma-x11"
+					;;
 				windowmaker)
+					desktop_pkgs="windowmaker gnustep"
 					session="wmaker"
 					;;
 				*)
 					warn_msg "Unknown desktop selection '${desktop}'; using midnight."
 					desktop="midnight"
+					desktop_pkgs="midnight-wm"
 					session="midnight-wm"
 					;;
 				esac
 
 				echo -e "\r${red}Installing Graphical User Interface${lsuffix}"
-				# midnightbsd-desktop provides Xorg, mlogind and xfce.
+				# midnightbsd-desktop provides Xorg, mlogind and
+				# midnight-wm; the chosen desktop is added on top.
 				if install_pkg midnightbsd-desktop; then
-					run_step "Enabling mlogind" /usr/sbin/sysrc mlogind_enable=YES
 					run_step "Enabling dbus" /usr/sbin/sysrc dbus_enable=YES
 
-					if [ "${desktop}" = "midnight" ]; then
-						install_pkg midnight-wm && \
-						    set_default_session "${session}"
-					elif [ "${desktop}" = "windowmaker" ]; then
-						install_pkg windowmaker && \
-						    install_pkg gnustep && \
-						    set_default_session "${session}"
-					else
+					# GNOME ships no X session for mlogind;
+					# it logs in through gdm instead.
+					display_manager="mlogind"
+					desktop_ok="yes"
+					for pkg in ${desktop_pkgs}; do
+						if ! install_pkg "${pkg}"; then
+							desktop_ok="no"
+							break
+						fi
+					done
+
+					if [ "${desktop_ok}" = "yes" ]; then
 						set_default_session "${session}"
+						[ "${desktop}" = "gnome" ] && \
+						    display_manager="gdm"
+					else
+						warn_msg "Could not install the ${desktop} desktop; the login screen will offer the desktops that are installed."
 					fi
+
+					run_step "Enabling ${display_manager}" \
+					    /usr/sbin/sysrc "${display_manager}_enable=YES"
 				else
 					warn_msg "Graphical desktop installation failed; continuing with the rest of firstboot."
 				fi
