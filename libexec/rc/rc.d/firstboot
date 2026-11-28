@@ -118,15 +118,6 @@ firstboot_start()
 				echo "You may change the setting later with the agectl -r <region> command."
 			fi
 
-			echo -e "\r${yellow}Would you like to report your install via bsdstats? (yes or no)${lsuffix}"
-			read installbstat
-			if [ "${installbstat}" = "yes" ]; then
-				if [ ! -f /usr/local/etc/rc.d/bsdstats.sh ]; then
-					install_pkg bsdstats
-				fi
-				run_step "Enabling bsdstats" /usr/sbin/sysrc bsdstats_enable=YES
-			fi
-
 			echo -e "\r${yellow}Would you like to report your install via hw-probe? (yes or no)${lsuffix}"
 			read installhp
 			if [ "${installhp}" = "yes" ]; then
