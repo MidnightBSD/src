@@ -1,5 +1,14 @@
 Updating Information for MidnightBSD users.
 
+20261128:
+	firstboot now installs the chosen desktop explicitly instead of relying
+	on midnightbsd-desktop to provide Xfce, and adds Cinnamon (x11/cinnamon),
+	MATE (x11/mate-base), GNOME (x11/gnome) and KDE Plasma (x11/kde) to the
+	desktop choices.  Choosing GNOME enables gdm instead of mlogind, since
+	GNOME does not install an X session.  share/skel/dot.xinitrc accepts
+	the Cinnamon, MATE, GNOME and Plasma sessions passed by mlogind;
+	existing users can copy /usr/share/skel/dot.xinitrc to ~/.xinitrc.
+
 20261124:
 	zstd 1.6.0 fixes CVE-2026-124851.
 
