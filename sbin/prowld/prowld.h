@@ -466,6 +466,7 @@ typedef struct ipc_client {
 	size_t		out_len;	/* bytes queued in out */
 	size_t		out_off;	/* bytes of out already sent */
 	bool		want_write;	/* EVFILT_WRITE registered */
+	bool		out_held;	/* reads held: output over HIWAT */
 	bool		read_eof;	/* drain queued output before closing */
 } ipc_client_t;
 
