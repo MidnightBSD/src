@@ -94,6 +94,8 @@ static int __CONCAT(exec_, __elfN(imgact))(struct image_params *imgp);
 static bool __elfN(freebsd_trans_osrel)(const Elf_Note *note,
     int32_t *osrel);
 static bool kfreebsd_trans_osrel(const Elf_Note *note, int32_t *osrel);
+static bool __elfN(midnightbsd_trans_osrel)(const Elf_Note *note,
+    int32_t *osrel);
 static boolean_t __elfN(check_note)(struct image_params *imgp,
     Elf_Brandnote *checknote, int32_t *osrel, boolean_t *has_fctl0,
     uint32_t *fctl0);
@@ -237,6 +239,70 @@ __elfN(freebsd_trans_osrel)(const Elf_Note *note, int32_t *osrel)
 	p += roundup2(note->n_namesz, ELF_NOTE_ROUNDSIZE);
 	*osrel = *(const int32_t *)(p);
 
+	return (true);
+}
+
+/*
+ * Native binaries carry a "MidnightBSD" ABI note holding the
+ * __MidnightBSD_version they were built for.  The kernel compares p_osrel
+ * against FreeBSD version thresholds (P_OSREL_*), and AT_OSRELDATE passes
+ * it on to libc and rtld, so translate it to the __FreeBSD_version of the
+ * tree that release was built from.
+ *
+ * Each entry is the first MidnightBSD version with that FreeBSD version.
+ * Keep this table in sync with lib/libc/gen/__osrel_freebsd.c.
+ */
+static const struct {
+	int32_t	mnbsd;
+	int32_t	fbsd;
+} midnightbsd_osrel_map[] = {
+	{ 400001, 1305500 },	/* 4.0 */
+	{ 301006, 1204500 },	/* 3.1 */
+	{ 300003, 1203507 },	/* 3.0 */
+	{ 200000, 1103507 },	/* 2.0 */
+	{ 100001, 1004501 },	/* 1.0 */
+};
+
+/* Values at or above this are already FreeBSD versions. */
+#define	OSREL_FREEBSD_MIN	700000
+
+static int32_t
+midnightbsd_osrel_to_freebsd(int32_t osrel)
+{
+	size_t i;
+
+	if (osrel <= 0 || osrel >= OSREL_FREEBSD_MIN)
+		return (osrel);
+
+	/* A binary at least as new as the kernel gets what the kernel has. */
+	if (osrel >= __MidnightBSD_version)
+		return (__FreeBSD_version);
+
+	for (i = 0; i < nitems(midnightbsd_osrel_map); i++) {
+		if (osrel >= midnightbsd_osrel_map[i].mnbsd)
+			return (midnightbsd_osrel_map[i].fbsd);
+	}
+
+	/* Older than any release with a FreeBSD 10 base. */
+	return (osrel);
+}
+
+static Elf_Brandnote __elfN(midnightbsd_brandnote) = {
+	.hdr.n_namesz	= sizeof(ELF_NOTE_MIDNIGHTBSD),
+	.hdr.n_descsz	= sizeof(int32_t),
+	.hdr.n_type	= NT_FREEBSD_ABI_TAG,
+	.vendor		= ELF_NOTE_MIDNIGHTBSD,
+	.flags		= BN_TRANSLATE_OSREL,
+	.trans_osrel	= __elfN(midnightbsd_trans_osrel)
+};
+
+static bool
+__elfN(midnightbsd_trans_osrel)(const Elf_Note *note, int32_t *osrel)
+{
+
+	if (!__elfN(freebsd_trans_osrel)(note, osrel))
+		return (false);
+	*osrel = midnightbsd_osrel_to_freebsd(*osrel);
 	return (true);
 }
 
@@ -2825,6 +2891,12 @@ static Elf_Note fctl_note = {
 	.n_type = NT_FREEBSD_FEATURE_CTL,
 };
 
+static Elf_Note midnightbsd_fctl_note = {
+	.n_namesz = sizeof(ELF_NOTE_MIDNIGHTBSD),
+	.n_descsz = sizeof(uint32_t),
+	.n_type = NT_FREEBSD_FEATURE_CTL,
+};
+
 struct fctl_cb_arg {
 	boolean_t *has_fctl0;
 	uint32_t *fctl0;
@@ -2854,8 +2926,9 @@ note_fctl_cb(const Elf_Note *note, void *arg0, boolean_t *res)
  * as for headers.
  */
 static boolean_t
-__elfN(check_note)(struct image_params *imgp, Elf_Brandnote *brandnote,
-    int32_t *osrel, boolean_t *has_fctl0, uint32_t *fctl0)
+__elfN(check_vendor_note)(struct image_params *imgp, Elf_Brandnote *brandnote,
+    Elf_Note *fnote, const char *fvendor, int32_t *osrel, boolean_t *has_fctl0,
+    uint32_t *fctl0)
 {
 	const Elf_Phdr *phdr;
 	const Elf_Ehdr *hdr;
@@ -2876,16 +2949,36 @@ __elfN(check_note)(struct image_params *imgp, Elf_Brandnote *brandnote,
 		    &b_arg)) {
 			for (j = 0; j < hdr->e_phnum; j++) {
 				if (phdr[j].p_type == PT_NOTE &&
-				    __elfN(parse_notes)(imgp, &fctl_note,
-				    FREEBSD_ABI_VENDOR, &phdr[j],
-				    note_fctl_cb, &f_arg))
+				    __elfN(parse_notes)(imgp, fnote, fvendor,
+				    &phdr[j], note_fctl_cb, &f_arg))
 					break;
 			}
 			return (TRUE);
 		}
 	}
 	return (FALSE);
+}
 
+static boolean_t
+__elfN(check_note)(struct image_params *imgp, Elf_Brandnote *brandnote,
+    int32_t *osrel, boolean_t *has_fctl0, uint32_t *fctl0)
+{
+
+	if (__elfN(check_vendor_note)(imgp, brandnote, &fctl_note,
+	    FREEBSD_ABI_VENDOR, osrel, has_fctl0, fctl0))
+		return (TRUE);
+
+	/*
+	 * Native binaries use "MidnightBSD" ABI and feature control notes.
+	 * Without this they fall back to EI_OSABI branding with p_osrel 0,
+	 * which every P_OSREL_* check treats as a pre-FreeBSD 7 binary, and
+	 * their feature control flags are ignored.
+	 */
+	if (brandnote == &__elfN(freebsd_brandnote))
+		return (__elfN(check_vendor_note)(imgp,
+		    &__elfN(midnightbsd_brandnote), &midnightbsd_fctl_note,
+		    ELF_NOTE_MIDNIGHTBSD, osrel, has_fctl0, fctl0));
+	return (FALSE);
 }
 
 /*
