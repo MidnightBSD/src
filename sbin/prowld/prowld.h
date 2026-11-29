@@ -147,6 +147,7 @@ typedef struct prowl_cmd {
 /* IPC */
 #define IPC_MAX_CLIENTS		32
 #define IPC_MSG_MAX		65536	/* max JSON request size */
+#define IPC_BUF_INIT		4096	/* receive buffer of a new client */
 #define IPC_REPLY_MAX		(4 * 1024 * 1024) /* max JSON reply size */
 
 /* Job types */
@@ -435,7 +436,13 @@ TAILQ_HEAD(job_list, job);
 /* IPC client state */
 typedef struct ipc_client {
 	int		fd;
-	char		buf[IPC_MSG_MAX];
+	/*
+	 * Receive buffer: IPC_BUF_INIT bytes while connected, grown up to
+	 * IPC_MSG_MAX for a large request and shrunk back once it is
+	 * handled.  NULL while the slot is free.
+	 */
+	char	       *buf;
+	size_t		buf_cap;
 	size_t		buf_used;
 	bool		active;
 	uid_t		peer_uid;	/* connection-time effective UID */

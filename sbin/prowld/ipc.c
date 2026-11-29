@@ -1482,6 +1482,13 @@ ipc_accept(void)
 		}
 
 		memset(&g_clients[slot], 0, sizeof(g_clients[slot]));
+		g_clients[slot].buf = malloc(IPC_BUF_INIT);
+		if (g_clients[slot].buf == NULL) {
+			prowl_log(LOG_WARNING, "ipc_accept: %m");
+			close(cfd);
+			continue;
+		}
+		g_clients[slot].buf_cap = IPC_BUF_INIT;
 		g_clients[slot].fd = cfd;
 		g_clients[slot].peer_uid = cred.cr_uid;
 		g_clients[slot].peer_wheel = wheel;
@@ -1489,6 +1496,9 @@ ipc_accept(void)
 		g_clients[slot].event_tag = ipc_event_tag(READ_EVENT_CLIENT);
 		if (ipc_watch_read(&g_clients[slot], EV_ADD, false) == -1) {
 			prowl_log(LOG_WARNING, "ipc_accept kevent: %m");
+			free(g_clients[slot].buf);
+			g_clients[slot].buf = NULL;
+			g_clients[slot].buf_cap = 0;
 			close(cfd);
 			continue;
 		}
@@ -1534,6 +1544,9 @@ ipc_close_client(int fd)
 			g_clients[i].is_subscriber = false;
 			g_clients[i].active = false;
 			g_clients[i].fd = -1;
+			free(g_clients[i].buf);
+			g_clients[i].buf = NULL;
+			g_clients[i].buf_cap = 0;
 			g_clients[i].buf_used = 0;
 			break;
 		}
@@ -1562,8 +1575,29 @@ ipc_read_client(int fd, uintptr_t tag, bool eof)
 		return;
 	}
 
+	/*
+	 * A partial frame is always shorter than IPC_MSG_MAX, so a full
+	 * buffer can grow; complete frames were dispatched already.
+	 */
+	if (client->buf_used == client->buf_cap) {
+		size_t ncap = client->buf_cap * 2;
+		char *nb;
+
+		if (ncap > IPC_MSG_MAX)
+			ncap = IPC_MSG_MAX;
+		if (ncap <= client->buf_cap ||
+		    (nb = realloc(client->buf, ncap)) == NULL) {
+			prowl_log(LOG_WARNING, "ipc: cannot grow buffer for "
+			    "fd %d", fd);
+			ipc_close_client(fd);
+			return;
+		}
+		client->buf = nb;
+		client->buf_cap = ncap;
+	}
+
 	n = recv(fd, client->buf + client->buf_used,
-	    sizeof(client->buf) - client->buf_used, MSG_DONTWAIT);
+	    client->buf_cap - client->buf_used, MSG_DONTWAIT);
 
 	if (n == -1) {
 		if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
@@ -1630,5 +1664,16 @@ ipc_dispatch_buffered(ipc_client_t *client)
 			    client->buf_used - total);
 		}
 		client->buf_used -= total;
+	}
+
+	/* Give back what a large request needed once it is handled. */
+	if (client->buf_cap > IPC_BUF_INIT &&
+	    client->buf_used <= IPC_BUF_INIT) {
+		char *nb = realloc(client->buf, IPC_BUF_INIT);
+
+		if (nb != NULL) {
+			client->buf = nb;
+			client->buf_cap = IPC_BUF_INIT;
+		}
 	}
 }
