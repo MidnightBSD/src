@@ -1028,49 +1028,44 @@ static void
 cmd_graph(int fd, const char *id, const ucl_object_t *req)
 {
 	job_t *job;
-	char buf[IPC_MSG_MAX];
+	char *buf = NULL;
+	size_t cap = 0, used = 0;
+	char edge[PROWL_LABEL_MAX * 4 + 64];
 	char efrom[PROWL_LABEL_MAX * 2 + 1];
 	char eto[PROWL_LABEL_MAX * 2 + 1];
-	size_t used = 0;
 	bool first = true;
 	int i, n;
 
 	(void)req;
 
-	n = snprintf(buf + used, sizeof(buf) - used, "[");
-	if (n < 0 || (size_t)n >= sizeof(buf) - used)
-		goto trunc;
-	used += (size_t)n;
+	if (rbuf_append(&buf, &cap, &used, "[", 1) == -1)
+		goto toolarge;
 
 	TAILQ_FOREACH(job, &g_jobs, entries) {
 		json_escape_str(job->label, efrom, sizeof(efrom));
 		for (i = 0; i < job->deps_count; i++) {
 			json_escape_str(job->deps[i].name, eto, sizeof(eto));
-			if (!first) {
-				if (used + 1 >= sizeof(buf))
-					goto trunc;
-				buf[used++] = ',';
-			}
-			first = false;
-			n = snprintf(buf + used, sizeof(buf) - used,
-			    "{\"from\":\"%s\",\"to\":\"%s\",\"hard\":%s}",
-			    efrom, eto,
+			n = snprintf(edge, sizeof(edge),
+			    "%s{\"from\":\"%s\",\"to\":\"%s\",\"hard\":%s}",
+			    first ? "" : ",", efrom, eto,
 			    job->deps[i].hard ? "true" : "false");
-			if (n < 0 || (size_t)n >= sizeof(buf) - used)
-				goto trunc;
-			used += (size_t)n;
+			if (n < 0 || (size_t)n >= sizeof(edge))
+				goto toolarge;
+			if (rbuf_append(&buf, &cap, &used, edge, (size_t)n) == -1)
+				goto toolarge;
+			first = false;
 		}
 	}
 
-	n = snprintf(buf + used, sizeof(buf) - used, "]");
-	if (n < 0 || (size_t)n >= sizeof(buf) - used)
-		goto trunc;
-	used += (size_t)n;
+	if (rbuf_append(&buf, &cap, &used, "]", 1) == -1)
+		goto toolarge;
 
 	ipc_send_ok(fd, id, buf);
+	free(buf);
 	return;
 
-trunc:
+toolarge:
+	free(buf);
 	ipc_send_error(fd, id, "graph too large");
 }
 
