@@ -937,6 +937,9 @@ main(int argc, char *argv[])
 		g_reaper = true;
 	else
 		prowl_log(LOG_WARNING, "procctl reaper: %m");
+	if (g_reaper && !feature_present("kinfo_procdesc"))
+		prowl_log(LOG_NOTICE, "kernel does not report process "
+		    "descriptors; pdfork(2) daemons are adopted unchecked");
 
 	g_kqueue_fd = kqueue();
 	if (g_kqueue_fd == -1) {

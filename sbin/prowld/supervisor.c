@@ -1806,6 +1806,21 @@ supervisor_socket_activate(job_t *job)
 }
 
 /*
+ * Whether a child is ours alone to reap.  Closing the last descriptor of a
+ * pdfork(2) process reaps it without us, which frees its PID for reuse
+ * between a check and kill(2).  A descriptor is never attached again once
+ * detached, so a child without one at adoption stays safe to signal.
+ * Kernels without kinfo_procdesc never set KI_PROCDESC.
+ */
+static bool
+adoptable(const struct kinfo_proc *kp, pid_t self)
+{
+	return (kp->ki_ppid == self && kp->ki_stat != SZOMB &&
+	    (kp->ki_flag & (P_WEXIT | P_TRACED)) == 0 &&
+	    (kp->ki_kiflag & KI_PROCDESC) == 0);
+}
+
+/*
  * kinfo_proc reports start time relative to the wall clock.  Subtract the
  * kernel's boot time so setting the clock cannot invalidate an adopted PID.
  * Repeat the snapshot if the clock stepped while reading the process.
@@ -1825,8 +1840,7 @@ child_start_time(pid_t pid, struct timeval *start)
 		kp = kinfo_getproc(pid);
 		if (kp == NULL)
 			return (false);
-		if (kp->ki_ppid != getpid() || kp->ki_stat == SZOMB ||
-		    (kp->ki_flag & (P_WEXIT | P_TRACED)) != 0) {
+		if (!adoptable(kp, getpid())) {
 			free(kp);
 			errno = ESRCH;
 			return (false);
@@ -2542,10 +2556,9 @@ find_daemon(const job_t *job, struct launch_result *result)
 
 	result->pid = 0;
 	self = getpid();
+	/* A held descriptor may close before the next poll; keep looking. */
 	for (i = 0; i < count; i++) {
-		if (kp[i].ki_ppid != self || kp[i].ki_stat == SZOMB ||
-		    (kp[i].ki_flag & (P_WEXIT | P_TRACED)) != 0 ||
-		    (job->pid_file == NULL &&
+		if (!adoptable(&kp[i], self) || (job->pid_file == NULL &&
 		    strcmp(kp[i].ki_comm, job->pid_name) != 0))
 			continue;
 		if (result->pid == 0 ||
