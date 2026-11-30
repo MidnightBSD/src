@@ -8,11 +8,14 @@
  */
 
 #include <sys/param.h>
+#include <sys/procctl.h>
+#include <sys/procdesc.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #include <sys/wait.h>
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -190,10 +193,66 @@ ATF_TC_BODY(sysctl_kern_proc_filedesc, tc)
 	sysctl_kern_proc_all(cmd);
 }
 
+static long
+proc_kiflag(pid_t pid)
+{
+	struct kinfo_proc kp;
+	size_t sz;
+	int mib[4];
+
+	mib[0] = CTL_KERN;
+	mib[1] = KERN_PROC;
+	mib[2] = KERN_PROC_PID;
+	mib[3] = pid;
+	sz = sizeof(kp);
+	ATF_REQUIRE(sysctl(mib, 4, &kp, &sz, NULL, 0) == 0);
+	ATF_REQUIRE(sz == sizeof(kp));
+	return (kp.ki_kiflag);
+}
+
+/*
+ * KI_PROCDESC is reported while a process descriptor is attached, and
+ * cleared when the last descriptor for a live process closes.
+ */
+ATF_TC_WITHOUT_HEAD(sysctl_kern_proc_procdesc);
+ATF_TC_BODY(sysctl_kern_proc_procdesc, tc)
+{
+	pid_t child;
+	int pd, status;
+
+	ATF_REQUIRE(feature_present("kinfo_procdesc"));
+	/* A detached child is reparented to its reaper; make that us. */
+	ATF_REQUIRE(procctl(P_PID, getpid(), PROC_REAP_ACQUIRE, NULL) == 0);
+
+	child = fork();
+	ATF_REQUIRE(child != -1);
+	if (child == 0) {
+		pause();
+		_exit(0);
+	}
+	ATF_REQUIRE((proc_kiflag(child) & KI_PROCDESC) == 0);
+	ATF_REQUIRE(kill(child, SIGKILL) == 0);
+	ATF_REQUIRE(waitpid(child, &status, 0) == child);
+
+	child = pdfork(&pd, PD_DAEMON);
+	ATF_REQUIRE(child != -1);
+	if (child == 0) {
+		pause();
+		_exit(0);
+	}
+	ATF_REQUIRE((proc_kiflag(child) & KI_PROCDESC) != 0);
+	/* PD_DAEMON: closing the descriptor detaches it without a kill. */
+	ATF_REQUIRE(close(pd) == 0);
+	ATF_REQUIRE((proc_kiflag(child) & KI_PROCDESC) == 0);
+	ATF_REQUIRE(kill(child, SIGKILL) == 0);
+	ATF_REQUIRE(waitpid(child, &status, 0) == child);
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, sysctl_kern_proc_cwd);
 	ATF_TP_ADD_TC(tp, sysctl_kern_proc_filedesc);
+	ATF_TP_ADD_TC(tp, sysctl_kern_proc_procdesc);
 
 	return (atf_no_error());
 }
