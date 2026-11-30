@@ -409,6 +409,8 @@ field_value(mportInstance *mport, mportPackageMeta *pack, const char code)
 		if (asprintf(&buf, "%lld", (long long)pack->install_date) == -1)
 			return NULL;
 		return buf;
+	case 'T':
+		return xstrdup(mport_type_name(pack->type));
 	case 's':
 		if (asprintf(&buf, "%lld", (long long)pack->flatsize) == -1)
 			return NULL;

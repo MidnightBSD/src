@@ -87,8 +87,8 @@ main(int argc, char *argv[])
 		errx(EXIT_FAILURE, "%s", mport_err_string());
 	}
 
-	while ((ch = getopt(argc, argv, "A:C:D:E:L:M:O:P:S:X:c:d:e:f:i:j:l:m:n:o:p:r:s:t:v:x:")) !=
-	    -1) {
+	while ((ch = getopt(
+		    argc, argv, "A:C:D:E:L:M:O:P:S:T:X:c:d:e:f:i:j:l:m:n:o:p:r:s:t:v:x:")) != -1) {
 		switch (ch) {
 		case 'o':
 			checked_strlcpy(extra->pkg_filename, optarg, sizeof(extra->pkg_filename),
@@ -242,6 +242,12 @@ main(int argc, char *argv[])
 		case 't':
 			mport_parselist(optarg, &(pack->categories), &(pack->categories_count));
 			break;
+		case 'T':
+			if (mport_type_parse(optarg, &pack->type) != MPORT_OK) {
+				warnx("%s", mport_err_string());
+				usage();
+			}
+			break;
 		case 'x':
 			if (optarg != NULL) {
 				pack->deprecated = strdup(optarg);
@@ -264,8 +270,6 @@ main(int argc, char *argv[])
 		warnx("Required arg missing: plist");
 		usage();
 	}
-
-	pack->type = MPORT_TYPE_APP; /* Todo: This should be configurable */
 
 	if (mport_create_primative(mport, assetlist, pack, extra) != MPORT_OK) {
 		warnx("%s", mport_err_string());
@@ -331,6 +335,7 @@ usage(void)
 	fprintf(stderr, "\t-m <pkg-message file>\n");
 	fprintf(stderr, "\t-M <mtree file>\n");
 	fprintf(stderr, "\t-t <categories>\n");
+	fprintf(stderr, "\t-T <package type: app (default) or system>\n");
 	fprintf(stderr, "\t-X <UCL manifest file>\n");
 	exit(1);
 }

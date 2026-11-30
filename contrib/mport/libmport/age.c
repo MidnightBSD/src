@@ -82,6 +82,13 @@ aged_enabled(void)
 	int status;
 	pid_t pid;
 	bool enabled = false;
+	char sysrc_buf[FILENAME_MAX];
+	const char *sysrc_bin;
+
+	/* no sysrc(8), as in a rescue environment: treat aged as not enabled */
+	sysrc_bin = mport_tool_path(NULL, MPORT_SYSRC_BIN, sysrc_buf, sizeof(sysrc_buf));
+	if (sysrc_bin == NULL)
+		return false;
 
 	if (pipe(fds) == -1)
 		return false;
@@ -98,7 +105,7 @@ aged_enabled(void)
 	    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO) != 0 ||
 	    posix_spawn_file_actions_addclose(&actions, fds[0]) != 0 ||
 	    posix_spawn_file_actions_addclose(&actions, fds[1]) != 0 ||
-	    posix_spawn(&pid, MPORT_SYSRC_BIN, &actions, NULL, argv, environ) != 0) {
+	    posix_spawn(&pid, sysrc_bin, &actions, NULL, argv, environ) != 0) {
 		(void)posix_spawn_file_actions_destroy(&actions);
 		(void)close(fds[0]);
 		(void)close(fds[1]);

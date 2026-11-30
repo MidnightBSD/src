@@ -46,7 +46,7 @@
 
 extern char **environ;
 
-static bool mtree_bin_trusted(mportInstance *, const mportPackageMeta *);
+static bool mtree_bin_trusted(mportInstance *, const mportPackageMeta *, const char *);
 static void verify_mtree(mportInstance *, mportPackageMeta *);
 
 MPORT_PUBLIC_API int
@@ -158,20 +158,20 @@ mport_verify_package(mportInstance *mport, mportPackageMeta *pack)
 }
 
 static bool
-mtree_bin_trusted(mportInstance *mport, const mportPackageMeta *pack)
+mtree_bin_trusted(mportInstance *mport, const mportPackageMeta *pack, const char *mtree_bin)
 {
 	struct stat st;
 
-	if (stat(MPORT_MTREE_BIN, &st) == -1) {
+	if (stat(mtree_bin, &st) == -1) {
 		mport_call_msg_cb(mport, "mtree %s-%s: skipped, %s: %s", pack->name, pack->version,
-		    MPORT_MTREE_BIN, strerror(errno));
+		    mtree_bin, strerror(errno));
 		return (false);
 	}
 
 	if (!S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
 		mport_call_msg_cb(mport,
 		    "mtree %s-%s: skipped, %s is not a root-owned, non-writable regular file",
-		    pack->name, pack->version, MPORT_MTREE_BIN);
+		    pack->name, pack->version, mtree_bin);
 		return (false);
 	}
 
@@ -183,6 +183,8 @@ verify_mtree(mportInstance *mport, mportPackageMeta *pack)
 {
 	char mtree_path[FILENAME_MAX];
 	char prefix[FILENAME_MAX];
+	char mtree_buf[FILENAME_MAX];
+	const char *mtree_bin;
 	int pipefd[2];
 	posix_spawn_file_actions_t action;
 	pid_t pid;
@@ -200,7 +202,13 @@ verify_mtree(mportInstance *mport, mportPackageMeta *pack)
 	 * helper the tree's owner could have supplied: require a root-owned
 	 * regular file that only root can write.
 	 */
-	if (!mtree_bin_trusted(mport, pack))
+	mtree_bin = mport_tool_path(NULL, MPORT_MTREE_BIN, mtree_buf, sizeof(mtree_buf));
+	if (mtree_bin == NULL) {
+		mport_call_msg_cb(mport, "mtree %s-%s: skipped, %s not found", pack->name,
+		    pack->version, MPORT_MTREE_BIN);
+		return;
+	}
+	if (!mtree_bin_trusted(mport, pack, mtree_bin))
 		return;
 
 	(void)snprintf(prefix, sizeof(prefix), "%s%s", mport->root, pack->prefix);
@@ -226,9 +234,10 @@ verify_mtree(mportInstance *mport, mportPackageMeta *pack)
 		return;
 	}
 
-	char *const args[] = { MPORT_MTREE_BIN, "-f", mtree_path, "-d", "-e", "-p", prefix, NULL };
+	char *const args[] = { (char *)mtree_bin, "-f", mtree_path, "-d", "-e", "-p", prefix,
+		NULL };
 
-	error = posix_spawn(&pid, MPORT_MTREE_BIN, &action, NULL, args, environ);
+	error = posix_spawn(&pid, mtree_bin, &action, NULL, args, environ);
 	posix_spawn_file_actions_destroy(&action);
 	close(pipefd[1]);
 

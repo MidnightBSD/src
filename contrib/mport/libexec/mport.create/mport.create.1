@@ -23,7 +23,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd October 27, 2026
+.Dd November 30, 2026
 .Dt MPORT.CREATE 1
 .Os
 .Sh NAME
@@ -53,6 +53,7 @@
 .Op Fl M Ar mtree
 .Op Fl E Ar expiration-date
 .Op Fl S Ar no-provide-shlib
+.Op Fl T Ar type
 .Op Fl L Ar lua-script-dir
 .Op Fl x Ar deprecated-message
 .Sh DESCRIPTION
@@ -132,6 +133,13 @@ under
 .Xr mport 1
 uses the record to accept such a package as a dependency even when it was
 built for an earlier MidnightBSD release.
+.It Fl T Ar type
+Package type to record:
+.Dq app
+for an application package built from mports, the default, or
+.Dq system
+for an operating system update package.
+The value is case-sensitive; any other value is an error.
 .It Fl L Ar lua-script-dir
 Directory containing the Lua hook scripts
 .Pa pkg-pre-install.lua ,

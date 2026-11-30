@@ -839,6 +839,96 @@ ATF_TC_CLEANUP(query_filters_patterns_and_expressions, tc)
 	cleanup_test_root();
 }
 
+/* %T prints the package type and filters by it in an expression. */
+ATF_TC_WITH_CLEANUP(query_formats_and_filters_package_type);
+ATF_TC_HEAD(query_formats_and_filters_package_type, tc)
+{
+	atf_tc_set_md_var(tc, "descr", "query prints %T as app or system and can filter on it");
+}
+ATF_TC_BODY(query_formats_and_filters_package_type, tc)
+{
+	mportInstance *mport;
+	mportPackageMeta **packs = NULL;
+	mportQueryOptions opts;
+	char *buf = NULL;
+	size_t len = 0;
+	FILE *fp;
+	int close_result;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	insert_query_package(mport, "alpha", "1.0", "devel/alpha", "Alpha package", 0, 0, 1);
+	insert_query_package(mport, "osbase", "4.1", "base/osbase", "Base system", 0, 0, 1);
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_do(mport->db, "UPDATE packages SET type=%d WHERE pkg='osbase'",
+		(int)MPORT_TYPE_SYSTEM));
+
+	memset(&opts, 0, sizeof(opts));
+	opts.all = true;
+	opts.match = MPORT_QUERY_MATCH_EXACT;
+	ATF_REQUIRE_EQ(MPORT_OK, mport_query_installed(mport, &opts, &packs));
+	ATF_REQUIRE(packs != NULL);
+
+	fp = open_memstream(&buf, &len);
+	ATF_REQUIRE(fp != NULL);
+	ATF_REQUIRE_EQ(MPORT_OK, mport_query_print(mport, packs, "%n %T", fp));
+	close_result = fclose(fp);
+	ATF_REQUIRE_EQ(0, close_result);
+	ATF_REQUIRE_STREQ("alpha app\nosbase system\n", buf);
+	free(buf);
+	buf = NULL;
+	mport_pkgmeta_vec_free(packs);
+	packs = NULL;
+
+	opts.expression = "%T=system";
+	ATF_REQUIRE_EQ(MPORT_OK, mport_query_installed(mport, &opts, &packs));
+	ATF_REQUIRE(packs != NULL && packs[0] != NULL);
+	ATF_REQUIRE_STREQ("osbase", packs[0]->name);
+	ATF_REQUIRE(packs[1] == NULL);
+	mport_pkgmeta_vec_free(packs);
+	packs = NULL;
+
+	opts.expression = "%T!=system";
+	ATF_REQUIRE_EQ(MPORT_OK, mport_query_installed(mport, &opts, &packs));
+	ATF_REQUIRE(packs != NULL && packs[0] != NULL);
+	ATF_REQUIRE_STREQ("alpha", packs[0]->name);
+	ATF_REQUIRE(packs[1] == NULL);
+	mport_pkgmeta_vec_free(packs);
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(query_formats_and_filters_package_type, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
+/* mport_type_parse() takes exactly "app" and "system"; mport_type_name() inverts it. */
+ATF_TC_WITHOUT_HEAD(type_parse_and_name);
+ATF_TC_BODY(type_parse_and_name, tc)
+{
+	mportType type = MPORT_TYPE_APP;
+
+	(void)tc;
+
+	ATF_REQUIRE_EQ(MPORT_OK, mport_type_parse("system", &type));
+	ATF_REQUIRE_EQ(MPORT_TYPE_SYSTEM, type);
+	ATF_REQUIRE_EQ(MPORT_OK, mport_type_parse("app", &type));
+	ATF_REQUIRE_EQ(MPORT_TYPE_APP, type);
+
+	type = MPORT_TYPE_SYSTEM;
+	ATF_REQUIRE(mport_type_parse("App", &type) != MPORT_OK);
+	ATF_REQUIRE(mport_type_parse("", &type) != MPORT_OK);
+	ATF_REQUIRE(mport_type_parse("bogus", &type) != MPORT_OK);
+	ATF_REQUIRE_EQ(MPORT_TYPE_SYSTEM, type);
+
+	ATF_REQUIRE_STREQ("app", mport_type_name(MPORT_TYPE_APP));
+	ATF_REQUIRE_STREQ("system", mport_type_name(MPORT_TYPE_SYSTEM));
+	ATF_REQUIRE_STREQ("unknown", mport_type_name((mportType)7));
+}
+
 /*
  * A registry read replaces the empty cpe and flavor strings that
  * mport_pkgmeta_new() allocates: the stored values come back, and an SQL NULL
@@ -907,6 +997,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, rooted_infrastructure_path_uses_instance_root);
 	ATF_TP_ADD_TC(tp, query_formats_installed_metadata);
 	ATF_TP_ADD_TC(tp, query_filters_patterns_and_expressions);
+	ATF_TP_ADD_TC(tp, query_formats_and_filters_package_type);
+	ATF_TP_ADD_TC(tp, type_parse_and_name);
 	ATF_TP_ADD_TC(tp, search_master_reads_cpe_and_flavor);
 
 	return atf_no_error();

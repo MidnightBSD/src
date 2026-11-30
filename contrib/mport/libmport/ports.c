@@ -132,8 +132,16 @@ ports_make_version(/*@notnull@*/ const char *portsdir, /*@notnull@*/ const char 
 	int ret = MPORT_OK;
 	int err;
 	pid_t pid;
+	char make_buf[FILENAME_MAX];
+	const char *make_bin;
 
 	*version = NULL;
+
+	/* no make(1), as in a rescue environment: the tree cannot be queried */
+	make_bin = mport_tool_path(NULL, MPORT_MAKE_BIN, make_buf, sizeof(make_buf));
+	if (make_bin == NULL)
+		RETURN_ERRORX(MPORT_ERR_WARN,
+		    "%s not found; cannot read versions from the ports tree", MPORT_MAKE_BIN);
 
 	if (asprintf(&portsdir_arg, "PORTSDIR=%s", portsdir) == -1)
 		RETURN_ERROR(MPORT_ERR_FATAL, "Out of memory.");
@@ -142,7 +150,7 @@ ports_make_version(/*@notnull@*/ const char *portsdir, /*@notnull@*/ const char 
 		RETURN_ERROR(MPORT_ERR_FATAL, "Out of memory.");
 	}
 
-	argv[argc++] = MPORT_MAKE_BIN;
+	argv[argc++] = (char *)make_bin;
 	argv[argc++] = "-C";
 	argv[argc++] = (char *)portdir;
 	argv[argc++] = "-V";
@@ -174,11 +182,10 @@ ports_make_version(/*@notnull@*/ const char *portsdir, /*@notnull@*/ const char 
 		goto DONE;
 	}
 
-	err = posix_spawn(&pid, MPORT_MAKE_BIN, &actions, NULL, argv, environ);
+	err = posix_spawn(&pid, make_bin, &actions, NULL, argv, environ);
 	(void)posix_spawn_file_actions_destroy(&actions);
 	if (err != 0) {
-		ret = SET_ERRORX(
-		    MPORT_ERR_WARN, "Unable to run %s: %s", MPORT_MAKE_BIN, strerror(err));
+		ret = SET_ERRORX(MPORT_ERR_WARN, "Unable to run %s: %s", make_bin, strerror(err));
 		goto DONE;
 	}
 
@@ -211,8 +218,8 @@ ports_make_version(/*@notnull@*/ const char *portsdir, /*@notnull@*/ const char 
 	}
 
 	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-		ret = SET_ERRORX(
-		    MPORT_ERR_WARN, "%s -V PKGVERSION failed in %s", MPORT_MAKE_BIN, portdir);
+		ret =
+		    SET_ERRORX(MPORT_ERR_WARN, "%s -V PKGVERSION failed in %s", make_bin, portdir);
 		goto DONE;
 	}
 

@@ -42,6 +42,42 @@ static int populate_meta_from_stmt(mportPackageMeta *, sqlite3 *, sqlite3_stmt *
 static int populate_vec_from_stmt(mportPackageMeta ***, int, sqlite3 *, sqlite3_stmt *);
 static int mport_pkgmeta_count(mportInstance *mport, enum count_type type, char *where);
 
+/*
+ * Parse a package type name into *type: "app" for MPORT_TYPE_APP or
+ * "system" for MPORT_TYPE_SYSTEM.  The match is case-sensitive; any other
+ * name is an MPORT_ERR_WARN error and leaves *type unchanged.
+ */
+MPORT_PUBLIC_API int
+mport_type_parse(const char *name, mportType *type)
+{
+	if (name == NULL || type == NULL)
+		RETURN_ERROR(MPORT_ERR_FATAL, "Invalid arguments to mport_type_parse");
+
+	if (strcmp(name, "app") == 0)
+		*type = MPORT_TYPE_APP;
+	else if (strcmp(name, "system") == 0)
+		*type = MPORT_TYPE_SYSTEM;
+	else
+		RETURN_ERRORX(
+		    MPORT_ERR_WARN, "Invalid package type '%s', expected 'app' or 'system'", name);
+
+	return MPORT_OK;
+}
+
+/* The name mport_type_parse() accepts for type, or "unknown". */
+MPORT_PUBLIC_API const char *
+mport_type_name(mportType type)
+{
+	switch (type) {
+	case MPORT_TYPE_APP:
+		return "app";
+	case MPORT_TYPE_SYSTEM:
+		return "system";
+	default:
+		return "unknown";
+	}
+}
+
 /* Package meta-data creation and destruction */
 MPORT_PUBLIC_API mportPackageMeta *
 mport_pkgmeta_new(void)
