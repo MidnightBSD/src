@@ -113,8 +113,10 @@ MPORT_PUBLIC_API int
 mport_upgrade(mportInstance *mport)
 {
 	mportPackageMeta **packs, **packs_orig = NULL;
+	mportPackageMeta **kept;
 	mportPackageMeta **sorted_packs = NULL;
 	int package_count = 0;
+	int skipped_system = 0;
 	int total = 0;
 	int updated = 0;
 	int resultCode = MPORT_OK;
@@ -147,10 +149,35 @@ mport_upgrade(mportInstance *mport)
 		return (MPORT_ERR_FATAL);
 	}
 
+	/*
+	 * upgrade handles application packages only.  System packages make up
+	 * the OS and are updated by their own command, so drop them from the
+	 * list here; nothing below (moved/expired handling, either pass) ever
+	 * sees them.
+	 */
 	packs = packs_orig;
+	kept = packs_orig;
 	while (*packs != NULL) {
-		package_count++;
+		if ((*packs)->type == MPORT_TYPE_SYSTEM) {
+			mport_pkgmeta_free(*packs);
+			skipped_system++;
+		} else {
+			*kept++ = *packs;
+			package_count++;
+		}
 		packs++;
+	}
+	*kept = NULL;
+
+	if (skipped_system > 0)
+		mport_call_msg_cb(mport,
+		    "Skipping %d system package%s; upgrade only handles applications\n",
+		    skipped_system, skipped_system == 1 ? "" : "s");
+
+	if (package_count == 0) {
+		mport_pkgmeta_vec_free(packs_orig);
+		mport_call_msg_cb(mport, "Packages updated: %d\nTotal: %d\n", updated, total);
+		return (MPORT_OK);
 	}
 
 #if defined(__MidnightBSD__)

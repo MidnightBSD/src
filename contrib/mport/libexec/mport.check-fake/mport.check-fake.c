@@ -40,6 +40,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <mport.h>
+#include <mport_private.h>
 #include <sysexits.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -255,6 +256,7 @@ check_fake(mportAssetList *assetlist, const char *destdir, const char *prefix, c
 {
 	mportAssetListEntry *e;
 	char cwd[FILENAME_MAX], file[FILENAME_MAX];
+	size_t destlen = strlen(destdir);
 	char *anchored_skip;
 	struct stat st;
 	regex_t skipre;
@@ -462,6 +464,19 @@ check_fake(mportAssetList *assetlist, const char *destdir, const char *prefix, c
 					continue;
 				}
 				fclose(f);
+			}
+
+			char installed[FILENAME_MAX + 1];
+			bool in_linux_tree = false;
+
+			if (destlen < strlen(file)) {
+				(void)strlcpy(installed, file + destlen, sizeof(installed));
+				normalize_path(installed);
+				in_linux_tree = mport_starts_with("/compat/linux/", installed);
+			}
+			if (mport_is_linux_elf(file, in_linux_tree)) {
+				diag("Skipping native ldd check for Linux ELF file: %s", file);
+				continue;
 			}
 
 			if (run_ldd_quiet(file) != 0) {

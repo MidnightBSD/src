@@ -1,0 +1,83 @@
+#! /usr/libexec/atf-sh
+#
+# The statically linked tools built under rescue/ for installation in
+# /rescue.  They have to stay free of shared-library dependencies, so each
+# case checks the link type as well as that the binary still runs.  Every
+# case is skipped when the tree was built with WITHOUT_RESCUE.
+
+rescue_bin()
+{
+	_bin="$(atf_get_srcdir)/../rescue/$1/$1"
+	[ -x "${_bin}" ] || atf_skip "rescue/$1 not built (WITHOUT_RESCUE)"
+	echo "${_bin}"
+}
+
+require_static()
+{
+	atf_check -s exit:0 -o match:"statically linked" file "$1"
+	# ldd only accepts dynamic objects
+	atf_check -s not-exit:0 -o ignore -e ignore ldd "$1"
+}
+
+atf_test_case mport_static
+mport_static_head()
+{
+	atf_set "descr" "rescue mport is static and dispatches commands"
+}
+mport_static_body()
+{
+	bin=$(rescue_bin mport)
+	require_static "${bin}"
+	# no LD_LIBRARY_PATH: a static binary must not need libmport.so
+	atf_check -s exit:1 -o ignore -e match:"usage: mport" \
+		env -u LD_LIBRARY_PATH "${bin}"
+	atf_check -s exit:0 -o inline:"=\n" \
+		env -u LD_LIBRARY_PATH "${bin}" version -t 1 1
+}
+
+atf_test_case create_static
+create_static_head()
+{
+	atf_set "descr" "rescue mport.create is static and parses arguments"
+}
+create_static_body()
+{
+	bin=$(rescue_bin mport.create)
+	require_static "${bin}"
+	atf_check -s not-exit:0 -o ignore -e match:"Required arg missing" \
+		env -u LD_LIBRARY_PATH "${bin}"
+}
+
+atf_test_case install_static
+install_static_head()
+{
+	atf_set "descr" "rescue mport.install is static and parses arguments"
+}
+install_static_body()
+{
+	bin=$(rescue_bin mport.install)
+	require_static "${bin}"
+	atf_check -s not-exit:0 -o ignore -e not-empty \
+		env -u LD_LIBRARY_PATH "${bin}"
+}
+
+atf_test_case delete_static
+delete_static_head()
+{
+	atf_set "descr" "rescue mport.delete is static and parses arguments"
+}
+delete_static_body()
+{
+	bin=$(rescue_bin mport.delete)
+	require_static "${bin}"
+	atf_check -s not-exit:0 -o ignore -e not-empty \
+		env -u LD_LIBRARY_PATH "${bin}"
+}
+
+atf_init_test_cases()
+{
+	atf_add_test_case mport_static
+	atf_add_test_case create_static
+	atf_add_test_case install_static
+	atf_add_test_case delete_static
+}

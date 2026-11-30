@@ -145,6 +145,19 @@ cd libexec/mport.install && make
 
 The code compiles with `-Werror`, so all warnings must be resolved.
 
+### Static rescue binaries
+
+`rescue/` builds statically linked copies of `mport`, `mport.create`,
+`mport.delete` and `mport.install` from the same sources and installs them in
+`/rescue`. They are part of the default build; define `WITHOUT_RESCUE` to leave
+them out. `mk/static.mk` holds the full static library list — a new library
+dependency in `libmport` must be added there too, or the rescue link fails.
+
+Base-system helpers that libmport runs must be looked up with
+`mport_tool_path()` (normal path, then `/rescue/<name>`), and a missing helper
+that is not essential (`mtree`, `service`, `sysrc`) must be skipped with a
+message rather than fail the operation.
+
 ## Code Formatting
 
 `.clang-format` is present — WebKit-based style:
@@ -171,6 +184,7 @@ Shell programs (installed via `mportFILES`) drive the built binaries:
 | `mport_create_test` | `mport.create` — package creation, bad `-E` date / `-o` path / `TMPDIR`, ABI-file release, duplicate plist entries, bundle write failure |
 | `mport_libexec_test` | `version_cmp`, `check_fake`, frontend arg checks, `init`/`update` bad chroot; `delete`/`install`/`merge` against a scratch tree |
 | `mport_cli_test` | `mport(8)` front end — usage, invalid global flag, bad chroot, global option ordering; registry-gated smoke test for the package-vector paths |
+| `mport_rescue_test` | The statically linked tools under `rescue/` — static link type and that each still runs without `libmport.so` |
 
 C programs (`ATF_TESTS_C` in `tests/Makefile`) link against `libmport` directly:
 

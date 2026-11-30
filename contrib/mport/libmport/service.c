@@ -41,7 +41,7 @@
 
 extern char **environ;
 
-static int run_service_cmd(mportInstance *mport, const char *rc_script, char *command);
+static int run_service_cmd(mportInstance *, const char *, const char *, char *);
 
 int
 mport_start_stop_service(mportInstance *mport, mportPackageMeta *pack, service_action_t action)
@@ -50,6 +50,8 @@ mport_start_stop_service(mportInstance *mport, mportPackageMeta *pack, service_a
 	char *service;
 	const unsigned char *rc_script;
 	char *handle_rc_script;
+	char service_buf[FILENAME_MAX];
+	const char *service_bin;
 
 	// don't turn off services if MPORT_GUI is set.  This can drop someone out of an X session.
 	// TODO: we should handle this with triggers eventually.
@@ -63,6 +65,14 @@ mport_start_stop_service(mportInstance *mport, mportPackageMeta *pack, service_a
 	free(handle_rc_script);
 	if (skip)
 		return (MPORT_OK);
+
+	/* no service(8), as in a rescue environment: leave services alone */
+	service_bin = mport_tool_path(NULL, MPORT_SERVICE_BIN, service_buf, sizeof(service_buf));
+	if (service_bin == NULL) {
+		mport_call_msg_cb(mport, "%s not found; not %s services for %s", MPORT_SERVICE_BIN,
+		    action == SERVICE_START ? "starting" : "stopping", pack->name);
+		return (MPORT_OK);
+	}
 
 	/* stop any services that might exist; this replaces @stopdaemon */
 	if (mport_db_prepare(mport->db, &stmt,
@@ -82,11 +92,11 @@ mport_start_stop_service(mportInstance *mport, mportPackageMeta *pack, service_a
 		service = basename(rc_script_dup);
 
 		if (action == SERVICE_START) {
-			if (run_service_cmd(mport, service, "quietstart") != 0) {
+			if (run_service_cmd(mport, service_bin, service, "quietstart") != 0) {
 				mport_call_msg_cb(mport, "Unable to start service %s\n", service);
 			}
 		} else if (action == SERVICE_STOP) {
-			if (run_service_cmd(mport, service, "forcestop") != 0) {
+			if (run_service_cmd(mport, service_bin, service, "forcestop") != 0) {
 				mport_call_msg_cb(mport, "Unable to stop service %s\n", service);
 			}
 		}
@@ -99,7 +109,7 @@ mport_start_stop_service(mportInstance *mport, mportPackageMeta *pack, service_a
 }
 
 static int
-run_service_cmd(mportInstance *mport, const char *rc_script, char *command)
+run_service_cmd(mportInstance *mport, const char *service_bin, const char *rc_script, char *command)
 {
 	int error, pstat;
 	pid_t pid;
@@ -113,8 +123,7 @@ run_service_cmd(mportInstance *mport, const char *rc_script, char *command)
 	argv[2] = command;
 	argv[3] = NULL;
 
-	if ((error = posix_spawn(&pid, "/usr/sbin/service", NULL, NULL, (char **)argv, environ)) !=
-	    0) {
+	if ((error = posix_spawn(&pid, service_bin, NULL, NULL, (char **)argv, environ)) != 0) {
 		errno = error;
 		mport_call_msg_cb(mport, "Unable to %s service %s\n", command, rc_script);
 		return (-1);

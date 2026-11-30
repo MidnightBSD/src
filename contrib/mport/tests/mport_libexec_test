@@ -48,6 +48,57 @@ check_fake_succeeds_body()
 		-p /usr/local
 }
 
+atf_test_case check_fake_skips_linux_ldd
+check_fake_skips_linux_ldd_head()
+{
+	atf_set "descr" "mport.check-fake skips native ldd for Linux ELF files only"
+	atf_set "require.progs" "brandelf objcopy"
+}
+check_fake_skips_linux_ldd_body()
+{
+	mkdir -p root/compat/linux/usr/lib root/usr/local/lib bin
+
+	# RPM shared objects can have a System V header and no ABI note.
+	linux_tree=root/compat/linux/usr/lib
+	local_tree=root/usr/local/lib
+	objcopy --remove-section=.note.tag /usr/bin/true "${linux_tree}/linux-sysv"
+	brandelf -t SVR4 "${linux_tree}/linux-sysv"
+	cp "${linux_tree}/linux-sysv" "${local_tree}/linux-branded"
+	brandelf -t Linux "${local_tree}/linux-branded"
+	cp "${linux_tree}/linux-sysv" "${local_tree}/unknown-sysv"
+	cp /usr/bin/true "${linux_tree}/native-noted"
+	brandelf -t SVR4 "${linux_tree}/native-noted"
+	chmod +x "${linux_tree}/linux-sysv" "${local_tree}/linux-branded" \
+		"${local_tree}/unknown-sysv" "${linux_tree}/native-noted"
+
+	# This logs each invocation without loading any of the ELF fixtures.
+	cat >bin/ldd <<'EOF'
+#!/bin/sh
+printf '%s\n' "${1##*/}" >>ldd.log
+exit 0
+EOF
+	chmod +x bin/ldd
+
+	cat >plist <<'EOF'
+@cwd /compat/linux
+usr/lib/linux-sysv
+usr/lib/native-noted
+@cwd /usr/local
+lib/linux-branded
+lib/unknown-sysv
+EOF
+	atf_check -s exit:0 -o match:"Fake succeeded" -e empty \
+		env PATH="${PWD}/bin:${PATH}" "${MPORT_CHECK_FAKE}" \
+		-f "${PWD}/plist" -d "${PWD}/root" -p /usr/local
+	atf_check -s exit:0 -o inline:"native-noted\nunknown-sysv\n" cat ldd.log
+
+	# Linux ELF files still receive the staging-path check.
+	printf '\n%s\n' "${PWD}/root" >>"${local_tree}/linux-branded"
+	atf_check -s exit:1 -o match:"lib/linux-branded contains the fake destdir" -e empty \
+		env PATH="${PWD}/bin:${PATH}" "${MPORT_CHECK_FAKE}" \
+		-f "${PWD}/plist" -d "${PWD}/root" -p /usr/local
+}
+
 atf_test_case check_fake_reports_missing_file
 check_fake_reports_missing_file_head()
 {
@@ -378,6 +429,61 @@ install_accepts_package_without_lang_body()
 		"SELECT quote(lang) FROM packages WHERE pkg='testpkg';"
 }
 
+atf_test_case install_sample_preserves_attributes
+install_sample_preserves_attributes_head()
+{
+	atf_set "descr" "mport.install copies sample ownership and mode and preserves existing configs"
+	atf_set "require.user" "root"
+}
+install_sample_preserves_attributes_body()
+{
+	mkdir -p stage/usr/local/etc croot/tmp croot/var/db/mport croot/usr/local/etc croot/etc
+	printf 'mporttest:*:1234:1235::0:0:mport test:/nonexistent:/sbin/nologin\n' >passwd
+	pwd_mkdb -d croot/etc passwd || atf_fail "could not create test passwd database"
+	printf 'mporttest:*:1235:\n' >croot/etc/group
+
+	printf 'single\n' >stage/usr/local/etc/single.conf.sample
+	printf 'explicit\n' >stage/usr/local/etc/template
+	printf 'plain\n' >stage/usr/local/etc/plain.conf.sample
+	printf 'default\n' >stage/usr/local/etc/local.conf.sample
+	printf 'default\n' >stage/usr/local/etc/dangling.conf.sample
+	chmod 0600 stage/usr/local/etc/plain.conf.sample
+	cat >plist <<'EOF'
+@sample(mporttest,mporttest,640) etc/single.conf.sample
+@sample(mporttest,mporttest,660) etc/template /usr/local/etc/custom/explicit.conf
+@sample etc/plain.conf.sample
+@sample(mporttest,mporttest,640) etc/local.conf.sample
+@sample(mporttest,mporttest,640) etc/dangling.conf.sample etc/dangling.conf
+EOF
+
+	configdir=croot/usr/local/etc
+	printf 'locally edited\n' >"${configdir}/local.conf"
+	chown 2345:2346 "${configdir}/local.conf"
+	chmod 0620 "${configdir}/local.conf"
+	ln -s missing.conf "${configdir}/dangling.conf"
+
+	atf_check -s exit:0 -o ignore -e ignore \
+		"${MPORT_CREATE}" -n testpkg -v 1.0 -o "${PWD}/croot/tmp/testpkg.mport" \
+		-s "${PWD}/stage" -p "${PWD}/plist" -P /usr/local -O misc/testpkg -t misc \
+		-c "test package"
+	atf_check -s exit:0 -o ignore -e empty \
+		"${MPORT_INSTALL}" -O -c "${PWD}/croot" /tmp/testpkg.mport
+
+	atf_check -s exit:0 -o inline:"1234:1235 640\n1234:1235 640\n" \
+		stat -f '%u:%g %OLp' "${configdir}/single.conf.sample" "${configdir}/single.conf"
+	atf_check -s exit:0 -o inline:"1234:1235 660\n" \
+		stat -f '%u:%g %OLp' "${configdir}/custom/explicit.conf"
+	atf_check -s exit:0 -o inline:"0:0 600\n" \
+		stat -f '%u:%g %OLp' "${configdir}/plain.conf"
+	atf_check -s exit:0 -o inline:"single\n" cat "${configdir}/single.conf"
+	atf_check -s exit:0 -o inline:"explicit\n" cat "${configdir}/custom/explicit.conf"
+	atf_check -s exit:0 -o inline:"plain\n" cat "${configdir}/plain.conf"
+	atf_check -s exit:0 -o inline:"2345:2346 620\n" \
+		stat -f '%u:%g %OLp' "${configdir}/local.conf"
+	atf_check -s exit:0 -o inline:"locally edited\n" cat "${configdir}/local.conf"
+	atf_check -s exit:0 -o inline:"missing.conf\n" readlink "${configdir}/dangling.conf"
+}
+
 # a registry with one package, gperf, registered under root/
 setup_gperf_registry()
 {
@@ -394,6 +500,53 @@ setup_gperf_registry()
 		"CREATE TABLE annotation (pkg text NOT NULL, tag TEXT NOT NULL, val TEXT NOT NULL, PRIMARY KEY (pkg, tag));" \
 		"INSERT INTO packages (pkg, version, origin, prefix, lang, options, status, comment, os_release, cpe, locked, deprecated, expiration_date, no_provide_shlib, flavor, automatic, install_date, type, flatsize) VALUES ('gperf', '3.1', 'devel/gperf', '/usr/local', '', '', 'clean', '', '3.2', '', 0, '', 0, 0, '', 0, 0, 0, 682000);" \
 		"INSERT INTO assets (pkg, type, data, checksum, owner, grp, mode) VALUES ('gperf', 24, '/usr/local/share/licenses/gperf-3.1', NULL, NULL, NULL, NULL);"
+}
+
+atf_test_case install_records_package_type
+install_records_package_type_head()
+{
+	atf_set "descr" "mport.install registers the package type recorded by mport.create -T"
+	atf_set "require.user" "root"
+	atf_set "require.progs" "sqlite3"
+}
+install_records_package_type_body()
+{
+	setup_fake_tree
+	mkdir -p croot/tmp croot/var/db/mport croot/usr/local
+	atf_check -s exit:0 -o ignore -e ignore \
+		"${MPORT_CREATE}" -n testpkg -v 1.0 -o "${PWD}/croot/tmp/testpkg-1.0.mport" \
+		-s "${PWD}/root" -p "${PWD}/plist" -P /usr/local -O misc/testpkg -t misc \
+		-c "test package" -T system
+
+	atf_check -s exit:0 -o ignore -e empty \
+		"${MPORT_INSTALL}" -O -c "${PWD}/croot" /tmp/testpkg-1.0.mport
+	atf_check -s exit:0 -o inline:"1\n" -e empty \
+		sqlite3 croot/var/db/mport/master.db \
+		"SELECT type FROM packages WHERE pkg='testpkg';"
+}
+
+atf_test_case list_filters_by_type
+list_filters_by_type_head()
+{
+	atf_set "descr" "mport.list -t lists only packages of the given type"
+	atf_set "require.user" "root"
+	atf_set "require.progs" "sqlite3"
+}
+list_filters_by_type_body()
+{
+	setup_gperf_registry
+	sqlite3 root/var/db/mport/master.db \
+		"INSERT INTO packages (pkg, version, origin, prefix, lang, options, status, comment, os_release, cpe, locked, deprecated, expiration_date, no_provide_shlib, flavor, automatic, install_date, type, flatsize) VALUES ('osbase', '4.1', 'base/osbase', '/', '', '', 'clean', '', '4.1', '', 0, '', 0, 0, '', 0, 0, 1, 0);"
+
+	# the trailing empty line is the progress-free callback's
+	atf_check -s exit:0 -o inline:"osbase\n\n" -e empty \
+		"${MPORT_LIST}" -c "${PWD}/root" -q -t system
+	atf_check -s exit:0 -o inline:"gperf\n\n" -e empty \
+		"${MPORT_LIST}" -c "${PWD}/root" -q -t app
+	atf_check -s exit:0 -o inline:"gperf\nosbase\n\n" -e empty \
+		"${MPORT_LIST}" -c "${PWD}/root" -q
+	atf_check -s exit:2 -o empty -e match:"Invalid package type" \
+		"${MPORT_LIST}" -c "${PWD}/root" -q -t System
 }
 
 atf_test_case merge_combines_packages
@@ -424,6 +577,27 @@ merge_combines_packages_body()
 	atf_check -s exit:0 test "${a}" -lt "${b}"
 	# the bundle is built under a temporary name and renamed into place
 	atf_check -s exit:0 -o inline:"out.mport\n" sh -c "ls croot | grep '^out\.mport'"
+}
+
+atf_test_case merge_preserves_package_type
+merge_preserves_package_type_head()
+{
+	atf_set "descr" "mport.merge keeps each input package's type"
+	atf_set "require.user" "root"
+	atf_set "require.progs" "sqlite3"
+}
+merge_preserves_package_type_body()
+{
+	setup_merge_tree
+	make_merge_pkg pkga share/pkga/f -T system
+	make_merge_pkg pkgb share/pkgb/f
+
+	atf_check -s exit:0 -o empty -e empty \
+		env TMPDIR=/tmp "${MPORT_MERGE}" -c "${PWD}/croot" -o /out.mport \
+		/pkga.mport /pkgb.mport
+	atf_check -s exit:0 tar -xf croot/out.mport +CONTENTS.db
+	atf_check -s exit:0 -o inline:"pkga|1\npkgb|0\n" -e empty \
+		sqlite3 +CONTENTS.db "SELECT pkg, type FROM packages ORDER BY pkg;"
 }
 
 atf_test_case merge_skips_package_without_files
@@ -696,6 +870,7 @@ atf_init_test_cases()
 	atf_add_test_case version_cmp_orders_versions
 	atf_add_test_case version_cmp_requires_two_args
 	atf_add_test_case check_fake_succeeds
+	atf_add_test_case check_fake_skips_linux_ldd
 	atf_add_test_case check_fake_reports_missing_file
 	atf_add_test_case check_fake_continues_after_dir
 	atf_add_test_case check_fake_cwd_rebases_following_entries
@@ -712,7 +887,11 @@ atf_init_test_cases()
 	atf_add_test_case delete_ignores_missing_registered_dir
 	atf_add_test_case delete_accepts_registry_row_without_lang
 	atf_add_test_case install_accepts_package_without_lang
+	atf_add_test_case install_sample_preserves_attributes
+	atf_add_test_case install_records_package_type
+	atf_add_test_case list_filters_by_type
 	atf_add_test_case merge_combines_packages
+	atf_add_test_case merge_preserves_package_type
 	atf_add_test_case merge_skips_package_without_files
 	atf_add_test_case merge_accepts_merged_bundle
 	atf_add_test_case merge_skips_identical_bundle

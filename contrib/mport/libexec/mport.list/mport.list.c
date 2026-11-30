@@ -54,15 +54,9 @@ main(int argc, char *argv[])
 
 	const char *chroot_path = NULL;
 
-	if (argc > 3)
-		usage();
+	memset(&printOpts, 0, sizeof(printOpts));
 
-	printOpts.update = false;
-	printOpts.prime = false;
-	printOpts.locks = false;
-	printOpts.origin = false;
-
-	while ((ch = getopt(argc, argv, "bc:lopqvuU")) != -1) {
+	while ((ch = getopt(argc, argv, "bc:lopqt:vuU")) != -1) {
 		switch (ch) {
 		case 'b':
 			brief = true;
@@ -82,6 +76,13 @@ main(int argc, char *argv[])
 		case 'q':
 			quiet = true;
 			break;
+		case 't':
+			if (mport_type_parse(optarg, &printOpts.type) != MPORT_OK) {
+				warnx("%s", mport_err_string());
+				usage();
+			}
+			printOpts.filter_type = true;
+			break;
 		case 'v':
 			verbose = true;
 			break;
@@ -97,6 +98,9 @@ main(int argc, char *argv[])
 			break;
 		}
 	}
+
+	if (optind != argc)
+		usage();
 
 	if (chroot_path != NULL) {
 		if (chroot(chroot_path) == -1) {
@@ -140,6 +144,7 @@ usage(void)
 	fprintf(stderr, "  -o         Show package origins\n");
 	fprintf(stderr, "  -p         List prime packages only\n");
 	fprintf(stderr, "  -q         Quiet mode\n");
+	fprintf(stderr, "  -t <type>  List only packages of type app or system\n");
 	fprintf(stderr, "  -v         Verbose mode\n");
 	fprintf(stderr, "  -u         Show available updates\n");
 	fprintf(stderr, "  -U         Do not use index for update information\n");

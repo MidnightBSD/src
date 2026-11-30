@@ -74,7 +74,7 @@ static int run_mtree(mportInstance *, mportBundleRead *, mportPackageMeta *);
 
 static int get_file_count(mportInstance *, char *, int *);
 
-static int create_package_row(mportInstance *, mportPackageMeta *);
+static int create_package_row(/*@notnull@*/ mportInstance *, /*@notnull@*/ mportPackageMeta *);
 
 static int create_categories(mportInstance *mport, mportPackageMeta *pkg);
 
@@ -84,14 +84,10 @@ static int create_depends(mportInstance *mport, mportPackageMeta *pkg);
 
 static int create_annotations(mportInstance *mport, mportPackageMeta *pkg);
 
-static int create_sample_file(mportInstance *mport, char *cwd, const char *file);
-
 static int create_dir_asset_fd(mportInstance *, const char *, const char *, mode_t, int *);
 static int apply_dir_asset_attrs(int, mportAssetListEntry *, uid_t, gid_t);
 static int insert_autodir_assets(mportInstance *, sqlite3_stmt *, mportPackageMeta *,
     mportAssetList *, mportAssetList *, const char *);
-
-static char **parse_sample(char *input);
 
 static int mark_complete(mportInstance *, mportPackageMeta *);
 
@@ -297,11 +293,11 @@ create_package_row(mportInstance *mport, mportPackageMeta *pkg)
 	 * might have been twiddled) */
 	/* Note that this will be marked as dirty by default */
 	if (mport_db_do(mport->db,
-		"INSERT INTO packages (pkg, version, origin, prefix, lang, options, comment, os_release, cpe, locked, deprecated, expiration_date, no_provide_shlib, flavor, automatic, install_date, flatsize) VALUES (%Q,%Q,%Q,%Q,%Q,%Q,%Q,%Q,%Q,0,%Q,%ld,%d,%Q,%d,%ld,%ld)",
+		"INSERT INTO packages (pkg, version, origin, prefix, lang, options, comment, os_release, cpe, locked, deprecated, expiration_date, no_provide_shlib, flavor, automatic, install_date, type, flatsize) VALUES (%Q,%Q,%Q,%Q,%Q,%Q,%Q,%Q,%Q,0,%Q,%ld,%d,%Q,%d,%ld,%d,%ld)",
 		pkg->name, pkg->version, pkg->origin, pkg->prefix, pkg->lang, pkg->options,
 		pkg->comment, pkg->os_release, pkg->cpe, pkg->deprecated, pkg->expiration_date,
 		pkg->no_provide_shlib, pkg->flavor, pkg->automatic, pkg->install_date,
-		pkg->flatsize) != MPORT_OK)
+		(int)pkg->type, pkg->flatsize) != MPORT_OK)
 		RETURN_CURRENT_ERROR;
 
 	return MPORT_OK;
@@ -540,82 +536,80 @@ apply_dir_asset_attrs(int dirfd, mportAssetListEntry *e, uid_t default_uid, gid_
 	return (MPORT_OK);
 }
 
-static char **
-parse_sample(char *input)
-{
-	char **ap, **argv;
-
-	if (input == NULL)
-		return NULL;
-
-	argv = calloc(3, sizeof(char *));
-
-	if (argv == NULL)
-		return NULL;
-
-	for (ap = argv; (*ap = strsep(&input, " \t")) != NULL;) {
-		if (**ap != '\0') {
-			if (++ap >= &argv[3])
-				break;
-		}
-	}
-
-	return argv;
-}
-
 static int
-create_sample_file(mportInstance *mport, char *cwd, const char *file)
+create_sample_file(/*@notnull@*/ /*@observer@*/ const mportInstance *mport,
+    /*@notnull@*/ /*@observer@*/ const char *cwd,
+    /*@notnull@*/ /*@observer@*/ const mportAssetListEntry *asset,
+    /*@notnull@*/ /*@observer@*/ const char *sample, int samplefd)
+/*@requires maxRead(sample) >= 0 @*/
 {
-	char nonSample[FILENAME_MAX * 2];
-	char secondFile[FILENAME_MAX];
-	char *dir;
+	char target[FILENAME_MAX];
+	const char *data = asset->data;
+	const char *dest;
+	/*@only@*/ /*@null@*/ char *dir = NULL;
+	struct stat sb;
+	int len, targetfd, result;
 
-	if (file[0] != '/')
-		(void)snprintf(nonSample, FILENAME_MAX, "%s%s/%s", mport->root, cwd, file);
-	else
-		(void)snprintf(nonSample, FILENAME_MAX * 2, "%s%s", mport->root, file);
+	dest = data + strcspn(data, " \t");
+	dest += strspn(dest, " \t");
+	if (*dest == '\0') {
+		const char *name = strrchr(sample, '/');
+		const char *suffix = strcasestr(name == NULL ? sample : name + 1, ".sample");
 
-	char **fileargv = parse_sample(nonSample);
-
-	if (fileargv[1] != NULL) {
-		if (fileargv[1][0] == '/')
-			(void)snprintf(secondFile, FILENAME_MAX, "%s%s", mport->root, fileargv[1]);
-		else
-			(void)snprintf(
-			    secondFile, FILENAME_MAX, "%s%s/%s", mport->root, cwd, fileargv[1]);
-
-		if (!mport_file_exists(secondFile)) {
-			dir = mport_directory(secondFile);
-			if (dir != NULL) {
-				mport_mkdir(dir);
-				free(dir);
-			}
-
-			if (mport_copy_file(fileargv[0], secondFile) != MPORT_OK)
-				RETURN_CURRENT_ERROR;
-		}
+		if (suffix == NULL)
+			return MPORT_OK;
+		len = snprintf(target, sizeof(target), "%s%.*s", data[0] == '/' ? mport->root : "",
+		    (int)(suffix - sample), sample);
 	} else {
-		/* single file */
-		char *sptr = strcasestr(nonSample, ".sample");
-		if (sptr != NULL) {
-			sptr[0] = '\0'; /* hack off .sample */
-			if (!mport_file_exists(nonSample)) {
-				dir = mport_directory(nonSample);
-				if (dir != NULL) {
-					mport_mkdir(dir);
-					free(dir);
-				}
+		size_t destlen = strcspn(dest, " \t");
 
-				if (mport_copy_file(file, nonSample) != MPORT_OK) {
-					RETURN_CURRENT_ERROR;
-				}
-			}
-		}
+		if (destlen >= sizeof(target))
+			RETURN_ERROR(MPORT_ERR_FATAL, "Sample destination path is too long");
+		if (*dest == '/')
+			len = snprintf(
+			    target, sizeof(target), "%s%.*s", mport->root, (int)destlen, dest);
+		else
+			len = snprintf(target, sizeof(target), "%s%s/%.*s", mport->root, cwd,
+			    (int)destlen, dest);
+	}
+	if (len < 0 || (size_t)len >= sizeof(target))
+		RETURN_ERROR(MPORT_ERR_FATAL, "Sample destination path is too long");
+	if (mport_file_exists(target) != 0)
+		return MPORT_OK;
+
+	/* Read the final metadata after the installer's chown and chmod. */
+	if (samplefd == -1)
+		RETURN_ERRORX(MPORT_ERR_FATAL, "Sample %s is not a regular file", sample);
+	if (fstat(samplefd, &sb) == -1)
+		RETURN_ERRORX(
+		    MPORT_ERR_FATAL, "Unable to stat sample %s: %s", sample, strerror(errno));
+	if (!S_ISREG(sb.st_mode))
+		RETURN_ERRORX(MPORT_ERR_FATAL, "Sample %s is not a regular file", sample);
+
+	dir = mport_directory(target);
+	if (dir != NULL) {
+		(void)mport_mkdir(dir);
+		free(dir);
 	}
 
-	free(fileargv);
+	/* Keep the new file inaccessible until its contents and ownership are set. */
+	targetfd = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, (mode_t)0);
+	if (targetfd == -1) {
+		if (errno == EEXIST)
+			return MPORT_OK;
+		RETURN_ERRORX(MPORT_ERR_FATAL, "Unable to create %s: %s", target, strerror(errno));
+	}
 
-	return MPORT_OK;
+	result = mport_copy_fd(samplefd, targetfd);
+	if (result == MPORT_OK &&
+	    (fchown(targetfd, sb.st_uid, sb.st_gid) == -1 ||
+		fchmod(targetfd, sb.st_mode & ALLPERMS) == -1))
+		result = SET_ERRORX(
+		    MPORT_ERR_FATAL, "Unable to set attributes on %s: %s", target, strerror(errno));
+	if (result != MPORT_OK)
+		(void)funlinkat(AT_FDCWD, target, targetfd, 0);
+	(void)close(targetfd);
+	return result;
 }
 
 /**
@@ -653,9 +647,10 @@ mport_bundle_read_get_assetlist(
 		}
 	} else if (state == POSTINSTALL) {
 		if (mport_db_prepare(mport->db, &stmt,
-			"SELECT type,data,checksum,owner,grp,mode FROM stub.assets WHERE pkg=%Q and type in (%d, %d, %d, %d, %d, %d, %d)",
+			"SELECT type,data,checksum,owner,grp,mode FROM stub.assets WHERE pkg=%Q and type in (%d, %d, %d, %d, %d, %d, %d, %d, %d)",
 			pkg->name, ASSET_CWD, ASSET_POSTEXEC, ASSET_LDCONFIG, ASSET_LDCONFIG_LINUX,
-			ASSET_GLIB_SCHEMAS, ASSET_INFO, ASSET_TOUCH) != MPORT_OK) {
+			ASSET_GLIB_SCHEMAS, ASSET_INFO, ASSET_TOUCH, ASSET_KLD,
+			ASSET_DESKTOP_FILE_UTILS) != MPORT_OK) {
 			sqlite3_finalize(stmt);
 			RETURN_CURRENT_ERROR;
 		}
@@ -1071,8 +1066,19 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 							const char *age_groups[] = { "age4p",
 								"age13p", "age16p", "age18p" };
 							const int ages[] = { 4, 13, 16, 18 };
+							char setfacl_buf[FILENAME_MAX];
+							const char *setfacl_bin =
+							    mport_tool_path(NULL, MPORT_SETFACL_BIN,
+								setfacl_buf, sizeof(setfacl_buf));
 
-							for (size_t i = 0;
+							/* no setfacl(1): install without the ACLs
+							 */
+							if (setfacl_bin == NULL)
+								mport_call_msg_cb(mport,
+								    "%s not found; skipping age restriction ACLs on %s",
+								    MPORT_SETFACL_BIN, file);
+
+							for (size_t i = 0; setfacl_bin != NULL &&
 							    i < sizeof(ages) / sizeof(ages[0]);
 							    i++) {
 								if (ages[i] < required_age) {
@@ -1086,15 +1092,14 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 									    "g:%s:r-x:deny",
 									    age_groups[i]);
 									char *const zfs_args[] = {
-										"/usr/bin/setfacl",
+										(char *)setfacl_bin,
 										"-m", acl_spec,
 										(char *)file, NULL
 									};
 									if ((ret = posix_spawn(&pid,
-										 "/usr/bin/setfacl",
-										 NULL, NULL,
-										 zfs_args, NULL)) ==
-									    0) {
+										 setfacl_bin, NULL,
+										 NULL, zfs_args,
+										 NULL)) == 0) {
 										waitpid(
 										    pid, &ret, 0);
 									}
@@ -1106,16 +1111,19 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 											acl_spec),
 										    "group:%s:---",
 										    age_groups[i]);
-										char *const ufs_args
-										    [] = { "/usr/bin/setfacl",
+										char *const
+										    ufs_args[] = {
+											    (char *)
+												setfacl_bin,
 											    "-m",
 											    acl_spec,
 											    (char *)
 												file,
-											    NULL };
+											    NULL
+										    };
 										if ((ret = posix_spawn(
 											 &pid,
-											 "/usr/bin/setfacl",
+											 setfacl_bin,
 											 NULL, NULL,
 											 ufs_args,
 											 NULL)) ==
@@ -1149,17 +1157,14 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 				}
 			}
 
+			/* for sample files, if we don't have an existing file, make a new one */
+			if ((e->type == ASSET_SAMPLE || e->type == ASSET_SAMPLE_OWNER_MODE) &&
+			    create_sample_file(mport, cwd, e, file, filefd) != MPORT_OK)
+				goto ERROR;
+
 			if (filefd != -1) {
 				close(filefd);
 				filefd = -1;
-			}
-
-			/* for sample files, if we don't have an existing file, make a new one */
-			if ((e->type == ASSET_SAMPLE || e->type == ASSET_SAMPLE_OWNER_MODE) &&
-			    create_sample_file(mport, cwd, e->data) != MPORT_OK) {
-				SET_ERRORX(
-				    MPORT_ERR_FATAL, "Unable to create sample file from %s", file);
-				goto ERROR;
 			}
 
 			(mport->progress_step_cb)(++file_count, file_total, file);
@@ -1610,22 +1615,30 @@ run_postexec(mportInstance *mport, mportPackageMeta *pkg)
 				goto ERROR;
 			break;
 		case ASSET_LDCONFIG:
-			if (mport_xsystem(mport,
-				"/usr/sbin/service ldconfig restart > /dev/null") != MPORT_OK) {
+			if (mport_ldconfig_restart(mport) != MPORT_OK) {
 				goto ERROR;
 			}
 			break;
 		case ASSET_LDCONFIG_LINUX:
 			if (!is_linux_module_loaded()) {
+				char kldload_buf[FILENAME_MAX];
+				const char *kldload = mport_tool_path(mport->root,
+				    MPORT_KLDLOAD_BIN, kldload_buf, sizeof(kldload_buf));
+
+				if (kldload == NULL) {
+					SET_ERRORX(
+					    MPORT_ERR_FATAL, "%s not found", MPORT_KLDLOAD_BIN);
+					goto ERROR;
+				}
 				/* load the linux module */
 				mport_call_msg_cb(mport,
 				    "Loading Linux kernel module.  To make this permanent, follow instructions in man LINUX(4)");
 #if defined(__amd64__) || defined(__aarch64__)
-				if (mport_xsystem(mport, "/sbin/kldload linux64") != MPORT_OK) {
+				if (mport_xsystem(mport, "%s linux64", kldload) != MPORT_OK) {
 					goto ERROR;
 				}
 #elif defined(__i386__)
-				if (mport_xsystem(mport, "/sbin/kldload linux") != MPORT_OK) {
+				if (mport_xsystem(mport, "%s linux", kldload) != MPORT_OK) {
 					goto ERROR;
 				}
 #endif
@@ -1667,7 +1680,12 @@ run_postexec(mportInstance *mport, mportPackageMeta *pkg)
 			free(abs_path);
 			break;
 		case ASSET_KLD:
-			if (mport_exec_kldxref(mport, file) != MPORT_OK) {
+			/*
+			 * kldxref runs chrooted into mport->root, so it takes the
+			 * path inside the root, as on delete.
+			 */
+			if (mport_exec_kldxref(mport,
+				e->data == NULL ? NULL : file + strlen(mport->root)) != MPORT_OK) {
 				goto ERROR;
 			}
 			break;
@@ -1680,9 +1698,10 @@ run_postexec(mportInstance *mport, mportPackageMeta *pkg)
 			}
 			break;
 		case ASSET_TOUCH:
-			if (mport_xsystem(mport, "/usr/bin/touch %s", file) != MPORT_OK) {
+			if (mport_touch(file) != MPORT_OK) {
 				goto ERROR;
 			}
+			break;
 		default:
 			/* do nothing */
 			break;
@@ -1715,39 +1734,47 @@ static int
 run_mtree(mportInstance *mport, mportBundleRead *bundle, mportPackageMeta *pkg)
 {
 	char file[FILENAME_MAX];
+	char mtree_buf[FILENAME_MAX];
+	const char *mtree_bin;
 	int ret;
 	pid_t pid;
 
 	(void)snprintf(file, FILENAME_MAX, "%s/%s/%s-%s/%s", bundle->tmpdir, MPORT_STUB_INFRA_DIR,
 	    pkg->name, pkg->version, MPORT_MTREE_FILE);
 
-	char *const args[] = { MPORT_MTREE_BIN, "-U", "-f", file, "-d", "-e", "-p", pkg->prefix,
+	if (!mport_file_exists(file))
+		return (MPORT_OK);
+
+	/* no mtree(8), as in a rescue environment: carry on without it */
+	mtree_bin = mport_tool_path(NULL, MPORT_MTREE_BIN, mtree_buf, sizeof(mtree_buf));
+	if (mtree_bin == NULL) {
+		mport_call_msg_cb(mport, "%s not found; skipping mtree for %s-%s", MPORT_MTREE_BIN,
+		    pkg->name, pkg->version);
+		return (MPORT_OK);
+	}
+
+	char *const args[] = { (char *)mtree_bin, "-U", "-f", file, "-d", "-e", "-p", pkg->prefix,
 		NULL };
 	char *const envp[] = { NULL };
 
-	if (mport_file_exists(file)) {
-		ret = posix_spawn(&pid, MPORT_MTREE_BIN, NULL, NULL, args, envp);
+	ret = posix_spawn(&pid, mtree_bin, NULL, NULL, args, envp);
 
-		if (ret == 0) {
-			int status;
-			if (waitpid(pid, &status, 0) == -1) {
+	if (ret == 0) {
+		int status;
+		if (waitpid(pid, &status, 0) == -1) {
+			RETURN_ERRORX(MPORT_ERR_FATAL, "waitpid failed: %s", strerror(errno));
+		}
+		if (WIFEXITED(status)) {
+			ret = WEXITSTATUS(status);
+			if (ret != 0) {
 				RETURN_ERRORX(
-				    MPORT_ERR_FATAL, "waitpid failed: %s", strerror(errno));
-			}
-			if (WIFEXITED(status)) {
-				ret = WEXITSTATUS(status);
-				if (ret != 0) {
-					RETURN_ERRORX(MPORT_ERR_FATAL, "%s returned non-zero: %i",
-					    MPORT_MTREE_BIN, ret);
-				}
-			} else {
-				RETURN_ERRORX(
-				    MPORT_ERR_FATAL, "%s terminated abnormally", MPORT_MTREE_BIN);
+				    MPORT_ERR_FATAL, "%s returned non-zero: %i", mtree_bin, ret);
 			}
 		} else {
-			RETURN_ERRORX(
-			    MPORT_ERR_FATAL, "%s returned non-zero: %i", MPORT_MTREE_BIN, ret);
+			RETURN_ERRORX(MPORT_ERR_FATAL, "%s terminated abnormally", mtree_bin);
 		}
+	} else {
+		RETURN_ERRORX(MPORT_ERR_FATAL, "%s returned non-zero: %i", mtree_bin, ret);
 	}
 
 	return (MPORT_OK);

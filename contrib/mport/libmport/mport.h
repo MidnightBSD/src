@@ -217,6 +217,9 @@ typedef enum _Action mportAction;
 enum _Type { MPORT_TYPE_APP, MPORT_TYPE_SYSTEM };
 typedef enum _Type mportType;
 
+int mport_type_parse(/*@notnull@*/ const char *, /*@notnull@*/ /*@out@*/ mportType *);
+/*@observer@*/ const char *mport_type_name(mportType);
+
 #define MPORT_NUM_LUA_SCRIPTS 5
 
 /* Package Meta-data structure */
@@ -514,6 +517,8 @@ typedef struct {
 	bool update;
 	bool locks;
 	bool prime;
+	bool filter_type; /* list only packages of the given type */
+	mportType type;
 } mportListPrint;
 
 int mport_list_print(mportInstance *, mportListPrint *);
