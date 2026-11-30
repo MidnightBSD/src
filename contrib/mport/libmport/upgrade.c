@@ -48,7 +48,7 @@
 /*@-mustfreeonly -nullpass -nullret -nullstate -paramuse -predboolint -retvalint@*/
 /*@-temptrans -unrecog -usedef -varuse@*/
 
-#if defined(__MidnightBSD__) && __MidnightBSD_version >= 401002
+#if defined(__MidnightBSD__) && __MidnightBSD_version >= 402000
 static /*@null@*/ void *ecalloc(size_t, size_t, void *);
 static void efree(void *, void *);
 #else
@@ -57,7 +57,7 @@ static void efree(void *, size_t, void *);
 #endif
 
 static /*@null@*/ void *
-#if defined(__MidnightBSD__) && __MidnightBSD_version >= 401002
+#if defined(__MidnightBSD__) && __MidnightBSD_version >= 402000
 ecalloc(size_t nmemb, size_t size, void *data)
 #else
 ecalloc(size_t s1, void *data)
@@ -65,7 +65,7 @@ ecalloc(size_t s1, void *data)
 {
 	void *p;
 
-#if defined(__MidnightBSD__) && __MidnightBSD_version >= 401002
+#if defined(__MidnightBSD__) && __MidnightBSD_version >= 402000
 	if (!(p = calloc(nmemb, size)))
 		err(1, "calloc");
 #else
@@ -77,7 +77,7 @@ ecalloc(size_t s1, void *data)
 }
 
 static void
-#if defined(__MidnightBSD__) && __MidnightBSD_version >= 401002
+#if defined(__MidnightBSD__) && __MidnightBSD_version >= 402000
 efree(void *p, void *data)
 #else
 efree(void *p, size_t s1, void *data)
@@ -113,8 +113,10 @@ MPORT_PUBLIC_API int
 mport_upgrade(mportInstance *mport)
 {
 	mportPackageMeta **packs, **packs_orig = NULL;
+	mportPackageMeta **kept;
 	mportPackageMeta **sorted_packs = NULL;
 	int package_count = 0;
+	int skipped_system = 0;
 	int total = 0;
 	int updated = 0;
 	int resultCode = MPORT_OK;
@@ -147,10 +149,35 @@ mport_upgrade(mportInstance *mport)
 		return (MPORT_ERR_FATAL);
 	}
 
+	/*
+	 * upgrade handles application packages only.  System packages make up
+	 * the OS and are updated by their own command, so drop them from the
+	 * list here; nothing below (moved/expired handling, either pass) ever
+	 * sees them.
+	 */
 	packs = packs_orig;
+	kept = packs_orig;
 	while (*packs != NULL) {
-		package_count++;
+		if ((*packs)->type == MPORT_TYPE_SYSTEM) {
+			mport_pkgmeta_free(*packs);
+			skipped_system++;
+		} else {
+			*kept++ = *packs;
+			package_count++;
+		}
 		packs++;
+	}
+	*kept = NULL;
+
+	if (skipped_system > 0)
+		mport_call_msg_cb(mport,
+		    "Skipping %d system package%s; upgrade only handles applications\n",
+		    skipped_system, skipped_system == 1 ? "" : "s");
+
+	if (package_count == 0) {
+		mport_pkgmeta_vec_free(packs_orig);
+		mport_call_msg_cb(mport, "Packages updated: %d\nTotal: %d\n", updated, total);
+		return (MPORT_OK);
 	}
 
 #if defined(__MidnightBSD__)

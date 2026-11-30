@@ -43,8 +43,6 @@
 #include <mport_private.h>
 #include <libutil.h>
 
-#define MPORT_TOOLS_PATH "/usr/libexec/"
-
 static void usage(void);
 
 /*
@@ -615,11 +613,10 @@ main(int argc, char *argv[])
 			resultCode = audit(mport, rflag > 0);
 		}
 	} else if (!strcmp(cmd, "locks")) {
-		asprintf(&buf, "%s%s", MPORT_TOOLS_PATH, "mport.list");
-		flag = strdup("-l");
-		resultCode = execl(buf, "mport.list", flag, (char *)0);
-		free(flag);
-		free(buf);
+		/* in-process, so it works without /usr/libexec (rescue) and honors -c */
+		mportListPrint opts = { .locks = true };
+
+		resultCode = mport_list_print(mport, &opts);
 	} else if (!strcmp(cmd, "import")) {
 		if (argc > 1) {
 			loadIndex(mport);
@@ -647,17 +644,36 @@ main(int argc, char *argv[])
 		}
 	} else if (!strcmp(cmd, "list")) {
 		mportListPrint opts;
-		opts.verbose = false;
-		opts.locks = false;
-		opts.prime = false;
-		opts.update = false;
-		opts.origin = false;
+		int local_argc = argc;
+		char *const *local_argv = argv;
+		int ch2;
 
-		if (argc > 1) {
-			if (!strcmp(argv[1], "updates") || !strcmp(argv[1], "up")) {
+		memset(&opts, 0, sizeof(opts));
+
+		reset_getopt();
+		while ((ch2 = getopt(local_argc, local_argv, "t:")) != -1) {
+			switch (ch2) {
+			case 't':
+				if (mport_type_parse(optarg, &opts.type) != MPORT_OK) {
+					warnx("%s", mport_err_string());
+					mport_instance_free(mport);
+					usage();
+				}
+				opts.filter_type = true;
+				break;
+			default:
+				mport_instance_free(mport);
+				usage();
+			}
+		}
+		local_argc -= optind;
+		local_argv += optind;
+
+		if (local_argc > 0) {
+			if (!strcmp(local_argv[0], "updates") || !strcmp(local_argv[0], "up")) {
 				opts.update = true;
 				loadIndex(mport);
-			} else if (!strcmp(argv[1], "prime")) {
+			} else if (!strcmp(local_argv[0], "prime")) {
 				opts.prime = true;
 			} else {
 				mport_instance_free(mport);
@@ -1080,7 +1096,8 @@ usage(void)
 	    "    search <query>              Search for packages\n"
 	    "    query [-aCgix] [-e expr] <format> [pattern ...]\n"
 	    "    info [-bBe] <package>       Display package information\n"
-	    "    list [updates|prime]        List installed packages\n"
+	    "    list [-t app|system] [updates|prime]\n"
+	    "                                List installed packages\n"
 	    "    which [-qo] <file>          Find which package provides a file\n"
 	    "    shlib [-q] [-P|-R] <library>  Show which packages provide or require a library\n"
 	    "    stats                       Show package statistics\n\n"

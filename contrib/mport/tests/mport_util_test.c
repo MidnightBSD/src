@@ -3,6 +3,8 @@
 #include <sys/stat.h>
 
 #include <atf-c.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +25,9 @@ int mport_count_spaces(const char *);
 int mport_mkdir(const char *);
 int mport_rmdir(const char *, int);
 char *mport_directory(const char *);
+int mport_touch(const char *);
+int mport_shell_unregister_file(const char *, const char *);
+const char *mport_tool_path(const char *, const char *, char *, size_t);
 
 static void
 create_file(const char *filename, const void *data, size_t len)
@@ -616,6 +621,194 @@ ATF_TC_BODY(plist_owner_mode_all_fields, tc)
 	mport_assetlist_free(list);
 }
 
+static void
+write_file(const char *path, const char *content)
+{
+	FILE *fp = fopen(path, "w");
+	int rc;
+
+	ATF_REQUIRE(fp != NULL);
+	rc = fputs(content, fp);
+	ATF_REQUIRE(rc != EOF);
+	/* closed outside the macro: it expands its argument more than once */
+	rc = fclose(fp);
+	ATF_REQUIRE_EQ(0, rc);
+}
+
+static void
+require_file_content(const char *path, const char *expected)
+{
+	char buf[512];
+	size_t n;
+	FILE *fp = fopen(path, "r");
+
+	ATF_REQUIRE(fp != NULL);
+	n = fread(buf, 1, sizeof(buf) - 1, fp);
+	buf[n] = '\0';
+	(void)fclose(fp);
+	ATF_REQUIRE_STREQ(expected, buf);
+}
+
+ATF_TC_WITHOUT_HEAD(mport_touch_creates_file);
+ATF_TC_BODY(mport_touch_creates_file, tc)
+{
+	struct stat st;
+
+	(void)tc;
+	ATF_REQUIRE_EQ(MPORT_OK, mport_touch("touched"));
+	ATF_REQUIRE_EQ(0, stat("touched", &st));
+	ATF_REQUIRE(S_ISREG(st.st_mode));
+	ATF_REQUIRE_EQ(0, st.st_size);
+}
+
+ATF_TC_WITHOUT_HEAD(mport_touch_updates_existing);
+ATF_TC_BODY(mport_touch_updates_existing, tc)
+{
+	struct stat st;
+	struct timespec old[2] = { { 1000, 0 }, { 1000, 0 } };
+
+	(void)tc;
+	write_file("existing", "keep me\n");
+	ATF_REQUIRE_EQ(0, utimensat(AT_FDCWD, "existing", old, 0));
+
+	ATF_REQUIRE_EQ(MPORT_OK, mport_touch("existing"));
+	ATF_REQUIRE_EQ(0, stat("existing", &st));
+	ATF_REQUIRE(st.st_mtime > 1000);
+	require_file_content("existing", "keep me\n");
+}
+
+ATF_TC_WITHOUT_HEAD(mport_touch_missing_directory);
+ATF_TC_BODY(mport_touch_missing_directory, tc)
+{
+	(void)tc;
+	ATF_REQUIRE(mport_touch("no/such/dir/file") != MPORT_OK);
+	ATF_REQUIRE(mport_touch(NULL) != MPORT_OK);
+}
+
+ATF_TC_WITHOUT_HEAD(shell_unregister_exact_line);
+ATF_TC_BODY(shell_unregister_exact_line, tc)
+{
+	struct stat st;
+
+	(void)tc;
+	/* only the exact line goes; paths that merely contain it stay */
+	write_file("shells",
+	    "# comment\n/bin/sh\n/usr/local/bin/zsh\n/usr/local/bin/zsh5\n/opt/usr/local/bin/zsh\n");
+	ATF_REQUIRE_EQ(0, chmod("shells", 0640));
+
+	ATF_REQUIRE_EQ(MPORT_OK, mport_shell_unregister_file("shells", "/usr/local/bin/zsh"));
+	require_file_content(
+	    "shells", "# comment\n/bin/sh\n/usr/local/bin/zsh5\n/opt/usr/local/bin/zsh\n");
+	ATF_REQUIRE_EQ(0, stat("shells", &st));
+	ATF_REQUIRE_EQ(0640, st.st_mode & ALLPERMS);
+}
+
+ATF_TC_WITHOUT_HEAD(shell_unregister_absent_entry);
+ATF_TC_BODY(shell_unregister_absent_entry, tc)
+{
+	(void)tc;
+	/* last line without a newline is matched and kept as is */
+	write_file("shells", "/bin/sh\n/bin/csh");
+	ATF_REQUIRE_EQ(MPORT_OK, mport_shell_unregister_file("shells", "/bin/tcsh"));
+	require_file_content("shells", "/bin/sh\n/bin/csh");
+
+	ATF_REQUIRE_EQ(MPORT_OK, mport_shell_unregister_file("shells", "/bin/csh"));
+	require_file_content("shells", "/bin/sh\n");
+}
+
+ATF_TC_WITHOUT_HEAD(shell_unregister_invalid);
+ATF_TC_BODY(shell_unregister_invalid, tc)
+{
+	(void)tc;
+	write_file("shells", "/bin/sh\n");
+	ATF_REQUIRE(mport_shell_unregister_file("shells", NULL) != MPORT_OK);
+	ATF_REQUIRE(mport_shell_unregister_file("shells", "relative") != MPORT_OK);
+	/* a missing shells file has nothing registered */
+	ATF_REQUIRE_EQ(MPORT_OK, mport_shell_unregister_file("missing", "/bin/sh"));
+	require_file_content("shells", "/bin/sh\n");
+}
+
+static void
+make_tool(const char *dir, const char *name, mode_t mode)
+{
+	char path[PATH_MAX];
+
+	(void)snprintf(path, sizeof(path), "%s/%s", dir, name);
+	write_file(path, "#!/bin/sh\n");
+	ATF_REQUIRE_EQ(0, chmod(path, mode));
+}
+
+ATF_TC_WITHOUT_HEAD(tool_path_prefers_normal_location);
+ATF_TC_BODY(tool_path_prefers_normal_location, tc)
+{
+	char root[PATH_MAX];
+	char buf[PATH_MAX];
+
+	(void)tc;
+	ATF_REQUIRE(getcwd(root, sizeof(root)) != NULL);
+	ATF_REQUIRE_EQ(0, mkdir("usr", 0755));
+	ATF_REQUIRE_EQ(0, mkdir("usr/sbin", 0755));
+	ATF_REQUIRE_EQ(0, mkdir("rescue", 0755));
+	make_tool("usr/sbin", "mtree", 0755);
+	make_tool("rescue", "mtree", 0755);
+
+	ATF_REQUIRE_STREQ(
+	    "/usr/sbin/mtree", mport_tool_path(root, "/usr/sbin/mtree", buf, sizeof(buf)));
+}
+
+ATF_TC_WITHOUT_HEAD(tool_path_falls_back_to_rescue);
+ATF_TC_BODY(tool_path_falls_back_to_rescue, tc)
+{
+	char root[PATH_MAX];
+	char buf[PATH_MAX];
+
+	(void)tc;
+	ATF_REQUIRE(getcwd(root, sizeof(root)) != NULL);
+	ATF_REQUIRE_EQ(0, mkdir("usr", 0755));
+	ATF_REQUIRE_EQ(0, mkdir("usr/sbin", 0755));
+	ATF_REQUIRE_EQ(0, mkdir("rescue", 0755));
+	make_tool("rescue", "chroot", 0755);
+	/* present but not executable counts as missing */
+	make_tool("usr/sbin", "mtree", 0644);
+	make_tool("rescue", "mtree", 0755);
+
+	ATF_REQUIRE_STREQ(
+	    "/rescue/chroot", mport_tool_path(root, "/usr/sbin/chroot", buf, sizeof(buf)));
+	ATF_REQUIRE_STREQ(
+	    "/rescue/mtree", mport_tool_path(root, "/usr/sbin/mtree", buf, sizeof(buf)));
+}
+
+ATF_TC_WITHOUT_HEAD(tool_path_missing_everywhere);
+ATF_TC_BODY(tool_path_missing_everywhere, tc)
+{
+	char root[PATH_MAX];
+	char buf[PATH_MAX];
+
+	(void)tc;
+	ATF_REQUIRE(getcwd(root, sizeof(root)) != NULL);
+	ATF_REQUIRE_EQ(0, mkdir("rescue", 0755));
+	make_tool("rescue", "service", 0644);
+
+	ATF_REQUIRE(mport_tool_path(root, "/usr/sbin/service", buf, sizeof(buf)) == NULL);
+	ATF_REQUIRE(mport_tool_path(root, "/usr/sbin/sysrc", buf, sizeof(buf)) == NULL);
+	ATF_REQUIRE(mport_tool_path(root, "relative/tool", buf, sizeof(buf)) == NULL);
+	ATF_REQUIRE(mport_tool_path(root, NULL, buf, sizeof(buf)) == NULL);
+	/* a buffer too small for the fallback is a miss, not a truncation */
+	make_tool("rescue", "chroot", 0755);
+	ATF_REQUIRE(mport_tool_path(root, "/usr/sbin/chroot", buf, 4) == NULL);
+}
+
+ATF_TC_WITHOUT_HEAD(tool_path_host_root);
+ATF_TC_BODY(tool_path_host_root, tc)
+{
+	char buf[PATH_MAX];
+
+	(void)tc;
+	/* NULL and "" both mean the running system */
+	ATF_REQUIRE_STREQ("/bin/sh", mport_tool_path(NULL, "/bin/sh", buf, sizeof(buf)));
+	ATF_REQUIRE_STREQ("/bin/sh", mport_tool_path("", "/bin/sh", buf, sizeof(buf)));
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, plist_owner_mode_mode_only);
@@ -631,6 +824,16 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, mport_file_exists_existing_file);
 	ATF_TP_ADD_TC(tp, mport_file_exists_nonexistent_file);
 	ATF_TP_ADD_TC(tp, mport_file_exists_directory);
+	ATF_TP_ADD_TC(tp, mport_touch_creates_file);
+	ATF_TP_ADD_TC(tp, mport_touch_updates_existing);
+	ATF_TP_ADD_TC(tp, mport_touch_missing_directory);
+	ATF_TP_ADD_TC(tp, shell_unregister_exact_line);
+	ATF_TP_ADD_TC(tp, shell_unregister_absent_entry);
+	ATF_TP_ADD_TC(tp, shell_unregister_invalid);
+	ATF_TP_ADD_TC(tp, tool_path_prefers_normal_location);
+	ATF_TP_ADD_TC(tp, tool_path_falls_back_to_rescue);
+	ATF_TP_ADD_TC(tp, tool_path_missing_everywhere);
+	ATF_TP_ADD_TC(tp, tool_path_host_root);
 	ATF_TP_ADD_TC(tp, is_elf_file_true);
 	ATF_TP_ADD_TC(tp, is_elf_file_false_text);
 	ATF_TP_ADD_TC(tp, is_elf_file_false_small);

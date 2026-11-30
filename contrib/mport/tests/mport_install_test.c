@@ -36,6 +36,18 @@ static char test_root[PATH_MAX];
 /* A "tag:value" annotation that create_package_message() adds when set. */
 static const char *pkg_annotation;
 
+/* Extra plist lines that create_package_message() appends when set. */
+static const char *pkg_extra_plist;
+
+/* The package type create_package_message() records; MPORT_TYPE_APP unless set. */
+static mportType pkg_type = MPORT_TYPE_APP;
+
+/*
+ * The directories mport asked kldxref(8) to index, each followed by "|".
+ * posix_spawn() below records them and runs true(1) in place of kldxref.
+ */
+static char kldxref_dirs[1024];
+
 /*
  * The install-time age check asks getlogin(2) and agev_get_age_bracket(3)
  * for the installing user's age.  These definitions interpose on libc and
@@ -97,6 +109,16 @@ posix_spawn(pid_t *restrict pid, const char *restrict path,
 		real_spawn = (int (*)(pid_t *restrict, const char *restrict,
 		    const posix_spawn_file_actions_t *, const posix_spawnattr_t *restrict,
 		    char *const[], char *const[]))dlsym(RTLD_NEXT, "posix_spawn");
+
+	if (strcmp(path, MPORT_CHROOT_BIN) == 0 && argv[1] != NULL && argv[2] != NULL &&
+	    strcmp(argv[2], "/usr/sbin/kldxref") == 0) {
+		char *true_argv[] = { "true", NULL };
+		size_t len = strlen(kldxref_dirs);
+
+		(void)snprintf(kldxref_dirs + len, sizeof(kldxref_dirs) - len, "%s|",
+		    argv[3] == NULL ? "(null)" : argv[3]);
+		return real_spawn(pid, "/usr/bin/true", file_actions, attrp, true_argv, envp);
+	}
 
 	if (strcmp(path, MPORT_SYSRC_BIN) == 0) {
 		char *echo_argv[] = { "echo", (char *)aged_enable, NULL };
@@ -234,8 +256,8 @@ create_package_message(mportInstance *mport, const char *name, const char *versi
 	(void)snprintf(buf, sizeof(buf), "%s/usr/local/share/%s/catalog.mk", stage, name);
 	write_file(buf, "catalog\n");
 
-	(void)snprintf(
-	    plist, sizeof(plist), "share/%s/catalog.mk\n@dir share/%s/emptydir\n", name, name);
+	(void)snprintf(plist, sizeof(plist), "share/%s/catalog.mk\n@dir share/%s/emptydir\n%s",
+	    name, name, pkg_extra_plist == NULL ? "" : pkg_extra_plist);
 	(void)snprintf(buf, sizeof(buf), "%s/plist-%s-%s", test_root, name, version);
 	write_file(buf, plist);
 
@@ -255,7 +277,7 @@ create_package_message(mportInstance *mport, const char *name, const char *versi
 	pack->origin = strdup(buf);
 	pack->lang = strdup("");
 	pack->comment = strdup("test package");
-	pack->type = MPORT_TYPE_APP;
+	pack->type = pkg_type;
 
 	extra = mport_createextras_new();
 	ATF_REQUIRE(extra != NULL);
@@ -2309,6 +2331,270 @@ ATF_TC_CLEANUP(update_shows_upgrade_messages_for_replaced_version, tc)
 	cleanup_test_root();
 }
 
+/*
+ * @kld runs kldxref(8) on the module directory after install and again after
+ * the module is removed.  The install half used to be skipped because the
+ * post-install asset query left out ASSET_KLD.  kldxref runs chrooted into
+ * the install root, so it gets the path inside the root.
+ */
+ATF_TC_WITH_CLEANUP(kld_runs_kldxref_on_install_and_delete);
+ATF_TC_HEAD(kld_runs_kldxref_on_install_and_delete, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(
+	    tc, "descr", "@kld runs kldxref on the module directory on install and delete");
+}
+ATF_TC_BODY(kld_runs_kldxref_on_install_and_delete, tc)
+{
+	mportInstance *mport;
+	mportPackageMeta **found = NULL;
+	const char *pkgfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	/* kldxref is looked up inside the root it will be chrooted into */
+	ATF_REQUIRE_EQ(0, mkdir(test_path("/usr/sbin"), 0755));
+	write_file(test_path("/usr/sbin/kldxref"), "#!/bin/sh\n");
+	ATF_REQUIRE_EQ(0, chmod(test_path("/usr/sbin/kldxref"), 0755));
+	pkg_extra_plist = "@kld /boot/modules\n";
+	pkgfile = create_test_package(mport);
+	pkg_extra_plist = NULL;
+
+	kldxref_dirs[0] = '\0';
+	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	ATF_REQUIRE_STREQ("/boot/modules|", kldxref_dirs);
+
+	kldxref_dirs[0] = '\0';
+	ATF_REQUIRE_EQ(MPORT_OK, mport_pkgmeta_search_master(mport, &found, "pkg=%Q", PKG_NAME));
+	ATF_REQUIRE(found != NULL && found[0] != NULL);
+	ATF_REQUIRE_MSG(
+	    mport_delete_primative(mport, found[0], 1) == MPORT_OK, "%s", mport_err_string());
+	mport_pkgmeta_vec_free(found);
+	ATF_REQUIRE_STREQ("/boot/modules|", kldxref_dirs);
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(kld_runs_kldxref_on_install_and_delete, tc)
+{
+	(void)tc;
+
+	pkg_extra_plist = NULL;
+	cleanup_test_root();
+}
+
+/*
+ * A tree without kldxref(8) -- a rescue environment -- still installs and
+ * removes a package with kernel modules; the hints are just left stale and
+ * the user is told how to rebuild them.
+ */
+ATF_TC_WITH_CLEANUP(kld_without_kldxref_is_skipped);
+ATF_TC_HEAD(kld_without_kldxref_is_skipped, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(tc, "descr", "@kld is skipped with a message when kldxref is missing");
+}
+ATF_TC_BODY(kld_without_kldxref_is_skipped, tc)
+{
+	mportInstance *mport;
+	mportPackageMeta **found = NULL;
+	const char *pkgfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkg_extra_plist = "@kld /boot/modules\n";
+	pkgfile = create_test_package(mport);
+	pkg_extra_plist = NULL;
+
+	kldxref_dirs[0] = '\0';
+	shown_messages[0] = '\0';
+	mport->msg_cb = capture_message;
+	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	ATF_REQUIRE_STREQ("", kldxref_dirs);
+	ATF_REQUIRE_MSG(strstr(shown_messages, "/usr/sbin/kldxref not found; skipping it") != NULL,
+	    "%s", shown_messages);
+	ATF_REQUIRE_EQ(1, count_pkg(mport, PKG_NAME));
+
+	shown_messages[0] = '\0';
+	ATF_REQUIRE_EQ(MPORT_OK, mport_pkgmeta_search_master(mport, &found, "pkg=%Q", PKG_NAME));
+	ATF_REQUIRE(found != NULL && found[0] != NULL);
+	ATF_REQUIRE_MSG(
+	    mport_delete_primative(mport, found[0], 1) == MPORT_OK, "%s", mport_err_string());
+	mport_pkgmeta_vec_free(found);
+	ATF_REQUIRE_STREQ("", kldxref_dirs);
+	ATF_REQUIRE_MSG(strstr(shown_messages, "/usr/sbin/kldxref not found; skipping it") != NULL,
+	    "%s", shown_messages);
+	ATF_REQUIRE_EQ(0, count_pkg(mport, PKG_NAME));
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(kld_without_kldxref_is_skipped, tc)
+{
+	(void)tc;
+
+	pkg_extra_plist = NULL;
+	cleanup_test_root();
+}
+
+/* Number of registry rows for a package by name that have the given type. */
+static int
+count_pkg_of_type(mportInstance *mport, const char *name, mportType type)
+{
+	int count = -1;
+
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_count(mport->db, &count,
+		"SELECT COUNT(*) FROM packages WHERE pkg=%Q AND type=%d", name, (int)type));
+
+	return count;
+}
+
+/* The package type in a bundle is registered on install, not reset to app. */
+ATF_TC_WITH_CLEANUP(install_records_system_type);
+ATF_TC_HEAD(install_records_system_type, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(tc, "descr", "installing a system package registers type system");
+}
+ATF_TC_BODY(install_records_system_type, tc)
+{
+	mportInstance *mport;
+	mportPackageMeta **found = NULL;
+	const char *pkgfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkg_type = MPORT_TYPE_SYSTEM;
+	pkgfile = create_test_package(mport);
+
+	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	ATF_REQUIRE_EQ(1, count_pkg_of_type(mport, PKG_NAME, MPORT_TYPE_SYSTEM));
+
+	ATF_REQUIRE_EQ(MPORT_OK, mport_pkgmeta_search_master(mport, &found, "pkg=%Q", PKG_NAME));
+	ATF_REQUIRE(found != NULL && found[0] != NULL);
+	ATF_REQUIRE_EQ(MPORT_TYPE_SYSTEM, found[0]->type);
+	mport_pkgmeta_vec_free(found);
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(install_records_system_type, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
+/* An app package stays registered as an app. */
+ATF_TC_WITH_CLEANUP(install_records_app_type);
+ATF_TC_HEAD(install_records_app_type, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(tc, "descr", "installing an app package registers type app");
+}
+ATF_TC_BODY(install_records_app_type, tc)
+{
+	mportInstance *mport;
+	const char *pkgfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkgfile = create_test_package(mport);
+
+	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	ATF_REQUIRE_EQ(1, count_pkg_of_type(mport, PKG_NAME, MPORT_TYPE_APP));
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(install_records_app_type, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
+/* Updating a system package keeps it registered as a system package. */
+ATF_TC_WITH_CLEANUP(update_keeps_system_type);
+ATF_TC_HEAD(update_keeps_system_type, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(tc, "descr", "mport_update_primative keeps the system package type");
+}
+ATF_TC_BODY(update_keeps_system_type, tc)
+{
+	mportInstance *mport;
+	const char *oldfile;
+	const char *newfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkg_type = MPORT_TYPE_SYSTEM;
+	oldfile = create_package_version(mport, PKG_NAME, "1.0", NULL);
+	newfile = create_package_version(mport, PKG_NAME, "2.0", NULL);
+
+	ATF_REQUIRE_MSG(mport_install_primative(mport, oldfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	ATF_REQUIRE_MSG(
+	    mport_update_primative(mport, newfile) == MPORT_OK, "%s", mport_err_string());
+	ATF_REQUIRE_STREQ("2.0", installed_version(mport, PKG_NAME));
+	ATF_REQUIRE_EQ(1, count_pkg_of_type(mport, PKG_NAME, MPORT_TYPE_SYSTEM));
+	ATF_REQUIRE_EQ(0, access(test_path(PKG_FILE_ABS), F_OK));
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(update_keeps_system_type, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
+ATF_TC_WITH_CLEANUP(upgrade_skips_system_packages);
+ATF_TC_HEAD(upgrade_skips_system_packages, tc)
+{
+	atf_tc_set_md_var(tc, "descr", "mport_upgrade leaves system packages alone");
+	atf_tc_set_md_var(tc, "require.user", "root");
+}
+ATF_TC_BODY(upgrade_skips_system_packages, tc)
+{
+	mportInstance *mport;
+	const char *file;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkg_type = MPORT_TYPE_SYSTEM;
+	file = create_package_version(mport, PKG_NAME, "1.0", NULL);
+	ATF_REQUIRE_MSG(mport_install_primative(mport, file, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+
+	shown_messages[0] = '\0';
+	mport->msg_cb = capture_message;
+
+	/* the only installed package is a system one: nothing is considered */
+	ATF_REQUIRE_MSG(mport_upgrade(mport) == MPORT_OK, "%s", mport_err_string());
+	ATF_REQUIRE_MSG(
+	    strstr(shown_messages, "Skipping 1 system package;") != NULL, "%s", shown_messages);
+	ATF_REQUIRE_MSG(strstr(shown_messages, "Total: 0") != NULL, "%s", shown_messages);
+	ATF_REQUIRE_STREQ("1.0", installed_version(mport, PKG_NAME));
+	ATF_REQUIRE_EQ(1, count_pkg_of_type(mport, PKG_NAME, MPORT_TYPE_SYSTEM));
+
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(upgrade_skips_system_packages, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
 ATF_TP_ADD_TCS(tp)
 {
 	ATF_TP_ADD_TC(tp, install_replaces_previous_os_release);
@@ -2347,6 +2633,12 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, update_upgrades_installed_package);
 	ATF_TP_ADD_TC(tp, update_skips_locked_package);
 	ATF_TP_ADD_TC(tp, update_shows_upgrade_messages_for_replaced_version);
+	ATF_TP_ADD_TC(tp, kld_runs_kldxref_on_install_and_delete);
+	ATF_TP_ADD_TC(tp, kld_without_kldxref_is_skipped);
+	ATF_TP_ADD_TC(tp, install_records_system_type);
+	ATF_TP_ADD_TC(tp, install_records_app_type);
+	ATF_TP_ADD_TC(tp, update_keeps_system_type);
 
+	ATF_TP_ADD_TC(tp, upgrade_skips_system_packages);
 	return atf_no_error();
 }

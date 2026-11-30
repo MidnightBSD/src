@@ -234,6 +234,87 @@ reports_bundle_write_failure_body()
 		-c "test package"
 }
 
+atf_test_case records_package_type
+records_package_type_head()
+{
+	atf_set "descr" "mport.create records -T system as type 1 and defaults to app (0)"
+	atf_set "require.progs" "sqlite3"
+}
+records_package_type_body()
+{
+	setup_tree
+
+	atf_check \
+		-s exit:0 \
+		-o empty \
+		-e empty \
+		"${MPORT_CREATE}" \
+		-n testpkg \
+		-v 1.0 \
+		-o "${PWD}/testpkg-1.0.mport" \
+		-s "${PWD}/root" \
+		-p "${PWD}/plist" \
+		-P /usr/local \
+		-O misc/testpkg \
+		-t misc \
+		-c "test package" \
+		-T system
+
+	atf_check -s exit:0 tar -xf "${PWD}/testpkg-1.0.mport" +CONTENTS.db
+	atf_check -s exit:0 -o inline:"1\n" \
+		sqlite3 +CONTENTS.db "SELECT type FROM packages"
+	rm +CONTENTS.db
+
+	atf_check \
+		-s exit:0 \
+		-o empty \
+		-e empty \
+		"${MPORT_CREATE}" \
+		-n testpkg \
+		-v 1.1 \
+		-o "${PWD}/testpkg-1.1.mport" \
+		-s "${PWD}/root" \
+		-p "${PWD}/plist" \
+		-P /usr/local \
+		-O misc/testpkg \
+		-t misc \
+		-c "test package"
+
+	atf_check -s exit:0 tar -xf "${PWD}/testpkg-1.1.mport" +CONTENTS.db
+	atf_check -s exit:0 -o inline:"0\n" \
+		sqlite3 +CONTENTS.db "SELECT type FROM packages"
+}
+
+atf_test_case rejects_invalid_package_type
+rejects_invalid_package_type_head()
+{
+	atf_set "descr" "mport.create rejects a -T value other than app or system"
+}
+rejects_invalid_package_type_body()
+{
+	setup_tree
+
+	# the match is case-sensitive
+	for type in System bogus ""; do
+		atf_check \
+			-s not-exit:0 \
+			-o empty \
+			-e match:"Invalid package type" \
+			"${MPORT_CREATE}" \
+			-n testpkg \
+			-v 1.0 \
+			-o "${PWD}/testpkg-1.0.mport" \
+			-s "${PWD}/root" \
+			-p "${PWD}/plist" \
+			-P /usr/local \
+			-O misc/testpkg \
+			-t misc \
+			-c "test package" \
+			-T "${type}"
+		atf_check -s not-exit:0 test -e "${PWD}/testpkg-1.0.mport"
+	done
+}
+
 atf_test_case mport_version_runs
 mport_version_runs_head()
 {
@@ -272,4 +353,6 @@ atf_init_test_cases()
 	atf_add_test_case rejects_unreadable_abi_file
 	atf_add_test_case drops_duplicate_plist_entries
 	atf_add_test_case reports_bundle_write_failure
+	atf_add_test_case records_package_type
+	atf_add_test_case rejects_invalid_package_type
 }

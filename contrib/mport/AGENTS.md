@@ -2,9 +2,8 @@
 
 ## Pre-commit checks (C)
 
-- Run `./skills/cppcheck-clang-format-precommit/scripts/precommit_c_sanity.sh` before committing C changes.
-- After that, run `./skills/splint-post-c-sanity/scripts/run_splint_on_staged.sh` to catch additional memory/contract issues with Splint.
-- These checks should ignore `external/` (third-party code); do not run precommit formatting/linting/splint over that directory.
+- Run `./skills/cppcheck-clang-format-precommit/scripts/precommit_c_sanity.sh` before committing C changes. The script runs clang-tidy and cppcheck when available.
+- Exclude third-party files under `external/` from pre-commit formatting and linting.
 
 ## Splint annotations (security-sensitive areas)
 

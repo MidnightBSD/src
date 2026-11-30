@@ -325,18 +325,22 @@ mport_shlib_name_with_flags(const char *name, int flags)
  */
 /*
  * The OS an object was built for, from its ABI note when it has one: a
- * FreeBSD or MidnightBSD NT_FREEBSD_ABI_TAG is native, a GNU NT_GNU_ABI_TAG
- * is Linux.  *os is -1 when no note says.  *osreldate is the value of a
+ * FreeBSD or MidnightBSD NT_FREEBSD_ABI_TAG is native. The first descriptor
+ * word in a GNU NT_GNU_ABI_TAG specifies the OS (0 for Linux).
+ * *os indicates whether the note identifies a supported ABI.
+ * *osreldate is the value of a
  * MidnightBSD tag (__MidnightBSD_version, MMmmppp), or 0 without one; a
  * FreeBSD tag counts FreeBSD releases, so it does not name ours.
  */
+enum { ELF_ABI_UNKNOWN = -1, ELF_ABI_OTHER = -2 };
+
 static void
 elf_abi_from_notes(Elf *elf, unsigned char encoding, /*@out@*/ int *os,
     /*@out@*/ uint32_t *osreldate)
 {
 	Elf_Scn *scn = NULL;
 
-	*os = -1;
+	*os = ELF_ABI_UNKNOWN;
 	*osreldate = 0;
 
 	while ((scn = elf_nextscn(elf, scn)) != NULL) {
@@ -351,16 +355,19 @@ elf_abi_from_notes(Elf *elf, unsigned char encoding, /*@out@*/ int *os,
 
 		/* Elf_Note is the same three words in both classes; name and
 		 * descriptor are each padded to four bytes */
-		while (off + sizeof(Elf_Note) <= data->d_size) {
+		while (data->d_size - off >= sizeof(Elf_Note)) {
 			const Elf_Note *note = (const Elf_Note *)((const char *)data->d_buf + off);
 			const char *owner = (const char *)(note + 1);
 			size_t namesz = note->n_namesz;
 			size_t descsz = note->n_descsz;
-			size_t name_pad = (namesz + 3) & ~(size_t)3;
-			size_t desc_pad = (descsz + 3) & ~(size_t)3;
+			size_t remaining = data->d_size - off - sizeof(Elf_Note);
+			size_t name_pad, desc_pad;
 
-			if (off + sizeof(Elf_Note) + name_pad + desc_pad > data->d_size ||
-			    namesz == 0)
+			if (namesz == 0 || namesz > SIZE_MAX - 3 || descsz > SIZE_MAX - 3)
+				break;
+			name_pad = (namesz + 3) & ~(size_t)3;
+			desc_pad = (descsz + 3) & ~(size_t)3;
+			if (name_pad > remaining || desc_pad > remaining - name_pad)
 				break;
 			if (owner[namesz - 1] == '\0') {
 				if (note->n_type == NT_FREEBSD_ABI_TAG &&
@@ -377,14 +384,62 @@ elf_abi_from_notes(Elf *elf, unsigned char encoding, /*@out@*/ int *os,
 					*os = MPORT_SHLIB_NATIVE;
 					return;
 				}
-				if (note->n_type == NT_GNU_ABI_TAG && strcmp(owner, "GNU") == 0) {
-					*os = MPORT_SHLIB_LINUX;
-					return;
+				if (note->n_type == NT_GNU_ABI_TAG && strcmp(owner, "GNU") == 0 &&
+				    descsz >= 4 * sizeof(uint32_t)) {
+					const void *desc = owner + name_pad;
+					uint32_t abi_os =
+					    encoding == ELFDATA2MSB ? be32dec(desc) : le32dec(desc);
+
+					if (abi_os == 0) {
+						*os = MPORT_SHLIB_LINUX;
+						return;
+					}
+					*os = ELF_ABI_OTHER;
 				}
 			}
 			off += sizeof(Elf_Note) + name_pad + desc_pad;
 		}
 	}
+}
+
+/*
+ * Linux RPMs can contain System V shared objects with no ABI note. Their
+ * installed path in the Linux compatibility tree supplies the ABI in that
+ * case. Explicit ABI notes take precedence over the header and path.
+ */
+bool
+mport_is_linux_elf(/*@notnull@*/ /*@observer@*/ const char *path, bool in_linux_tree)
+{
+	struct stat sb;
+	GElf_Ehdr ehdr;
+	Elf *elf;
+	int fd, os;
+	uint32_t osreldate;
+	bool linux_elf = false;
+
+	if (elf_version(EV_CURRENT) == EV_NONE)
+		return false;
+	fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+	if (fd < 0)
+		return false;
+	if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode))
+		goto out;
+	elf = elf_begin(fd, ELF_C_READ, NULL);
+	if (elf == NULL)
+		goto out;
+	if (gelf_getehdr(elf, &ehdr) != NULL) {
+		elf_abi_from_notes(elf, ehdr.e_ident[EI_DATA], &os, &osreldate);
+		if (os == ELF_ABI_UNKNOWN) {
+			linux_elf = ehdr.e_ident[EI_OSABI] == ELFOSABI_LINUX ||
+			    (in_linux_tree && ehdr.e_ident[EI_OSABI] == ELFOSABI_NONE);
+		} else {
+			linux_elf = os == MPORT_SHLIB_LINUX;
+		}
+	}
+	elf_end(elf);
+out:
+	close(fd);
+	return linux_elf;
 }
 
 /*
