@@ -512,7 +512,7 @@ interface_link_status(char *ifname)
 	int sock;
 
 	if ((sock = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
-		error("Can't create socket");
+		error("Can't create socket: %m");
 
 	memset(&ifmr, 0, sizeof(ifmr));
 	strlcpy(ifmr.ifm_name, ifname, sizeof(ifmr.ifm_name));
@@ -570,7 +570,7 @@ interface_set_mtu_priv(char *ifname, u_int16_t mtu)
 	u_int16_t old_mtu;
 
 	if ((sock = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
-		error("Can't create socket");
+		error("Can't create socket: %m");
 
 	memset(&ifr, 0, sizeof(ifr));
 	old_mtu = 0;
