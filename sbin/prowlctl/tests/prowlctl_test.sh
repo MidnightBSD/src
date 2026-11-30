@@ -890,6 +890,118 @@ forking_pidfile_cleanup()
 	stop_prowld
 }
 
+# wait_gone pid: wait for a process to disappear
+wait_gone()
+{
+	for i in $(jot 25); do
+		kill -0 "$1" 2>/dev/null || return 0
+		sleep 0.2
+	done
+	atf_fail "pid $1 is still running"
+}
+
+# require_kinfo_procdesc: skip on kernels that cannot report pdfork(2)
+require_kinfo_procdesc()
+{
+	[ "$(sysctl -n kern.features.kinfo_procdesc 2>/dev/null)" = 1 ] ||
+	    atf_skip "kernel does not report process descriptors"
+}
+
+atf_test_case forking_pdfork_held cleanup
+forking_pdfork_held_head()
+{
+	atf_set descr "A pdfork(2) daemon is not adopted while another process holds its descriptor"
+	atf_set require.user root
+	atf_set timeout 60
+}
+forking_pdfork_held_body()
+{
+	require_kinfo_procdesc
+	dir=$(pwd)
+	mkdir units
+	cat >units/held.unit <<EOF
+{"label":"org.test.held","type":"daemon",
+ "program":"$(atf_get_srcdir)/pdfork_helper",
+ "arguments":["60","$dir/daemon.pid","/bin/sleep","301"],
+ "pid_name":"sleep","run_at_load":true}
+EOF
+	start_prowld
+	wait_state org.test.held failed
+	atf_check_equal "-1" "$(job_pid org.test.held)"
+	# The cancelled launch kills the daemon along with its holder.
+	wait_gone "$(cat daemon.pid)"
+}
+forking_pdfork_held_cleanup()
+{
+	stop_prowld
+	pkill -KILL -f "sleep 301" 2>/dev/null || true
+}
+
+atf_test_case forking_pdfork_closed cleanup
+forking_pdfork_closed_head()
+{
+	atf_set descr "A pdfork(2) daemon is adopted once its descriptor closes"
+	atf_set require.user root
+	atf_set timeout 60
+}
+forking_pdfork_closed_body()
+{
+	require_kinfo_procdesc
+	dir=$(pwd)
+	mkdir units
+	cat >units/closed.unit <<EOF
+{"label":"org.test.closed","type":"daemon",
+ "program":"$(atf_get_srcdir)/pdfork_helper",
+ "arguments":["1","$dir/daemon.pid","/bin/sleep","302"],
+ "pid_name":"sleep","run_at_load":true}
+EOF
+	start_prowld
+	wait_state org.test.closed running
+	pid=$(cat daemon.pid)
+	atf_check_equal "$pid" "$(job_pid org.test.closed)"
+	atf_check -o ignore ${CTL} stop org.test.closed
+	wait_state org.test.closed stopped
+	wait_gone "$pid"
+}
+forking_pdfork_closed_cleanup()
+{
+	stop_prowld
+	pkill -KILL -f "sleep 302" 2>/dev/null || true
+}
+
+atf_test_case forking_uid cleanup
+forking_uid_head()
+{
+	atf_set descr "A double-forked daemon that changes user ID is adopted and stopped"
+	atf_set require.user root
+	atf_set require.progs "chroot"
+	atf_set timeout 60
+}
+forking_uid_body()
+{
+	dir=$(pwd)
+	mkdir units
+	cat >launch.sh <<'EOF'
+(chroot -u nobody / /bin/sleep 303 &)
+EOF
+	cat >units/uid.unit <<EOF
+{"label":"org.test.uid","type":"daemon","program":"/bin/sh",
+ "arguments":["$dir/launch.sh"],"pid_name":"sleep","run_at_load":true}
+EOF
+	start_prowld
+	wait_state org.test.uid running
+	pid=$(job_pid org.test.uid)
+	atf_check_equal "$(id -u nobody)" "$(ps -o uid= -p "$pid" | tr -d ' ')"
+	atf_check -o ignore ${CTL} stop org.test.uid
+	wait_state org.test.uid stopped
+	wait_gone "$pid"
+}
+forking_uid_cleanup()
+{
+	stop_prowld
+	pkill -KILL -f "sleep 303" 2>/dev/null || true
+}
+
 atf_test_case shim_pidfile_status cleanup
 shim_pidfile_status_head()
 {
@@ -1671,6 +1783,9 @@ atf_init_test_cases()
 	atf_add_test_case forking_launch_identity
 	atf_add_test_case forking_pidfile
 	atf_add_test_case shim_pidfile_status
+	atf_add_test_case forking_pdfork_held
+	atf_add_test_case forking_pdfork_closed
+	atf_add_test_case forking_uid
 	atf_add_test_case shared_provide
 	atf_add_test_case expansion
 	atf_add_test_case actions

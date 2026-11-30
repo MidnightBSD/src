@@ -233,6 +233,7 @@ void fill_kinfo_proc(struct proc *, struct kinfo_proc *);
 #define	KI_CTTY		0x00000001	/* controlling tty vnode active */
 #define	KI_SLEADER	0x00000002	/* session leader */
 #define	KI_LOCKBLOCK	0x00000004	/* proc blocked on lock ki_lockname */
+#define	KI_PROCDESC	0x00000008	/* process descriptor attached */
 
 /*
  * This used to be the per-process structure containing data that

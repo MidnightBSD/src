@@ -100,6 +100,8 @@
 #include <compat/freebsd32/freebsd32_util.h>
 #endif
 
+FEATURE(kinfo_procdesc, "kinfo_proc reports attached process descriptors");
+
 SDT_PROVIDER_DEFINE(proc);
 
 MALLOC_DEFINE(M_SESSION, "session", "session header");
@@ -1101,6 +1103,14 @@ fill_kinfo_proc_only(struct proc *p, struct kinfo_proc *kp)
 	kp->ki_vmspace = p->p_vmspace;
 	kp->ki_flag = p->p_flag;
 	kp->ki_flag2 = p->p_flag2;
+	/*
+	 * A descriptor is attached only by pdfork(2) and, once detached, never
+	 * returns.  While attached, closing it can reap the process without its
+	 * parent, so report it to supervisors that signal adopted PIDs.
+	 */
+	sx_assert(&proctree_lock, SA_LOCKED);
+	if (p->p_procdesc != NULL)
+		kp->ki_kiflag |= KI_PROCDESC;
 	cred = p->p_ucred;
 	if (cred) {
 		kp->ki_uid = cred->cr_uid;
