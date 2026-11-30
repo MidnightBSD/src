@@ -50,6 +50,10 @@ libexec/mport.update/mport.update
 libexec/mport.updepends/mport.updepends
 libexec/mport.version_cmp/mport.version_cmp
 mport/mport
+rescue/mport/mport
+rescue/mport.create/mport.create
+rescue/mport.delete/mport.delete
+rescue/mport.install/mport.install
 
 # ATF test programs
 tests/mport_audit_test

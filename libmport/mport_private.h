@@ -57,7 +57,7 @@ struct ohash { };
 #define MPORT_MASTER_VERSION 16
 #define MPORT_BUNDLE_VERSION 6
 #define MPORT_BUNDLE_VERSION_STR "6"
-#define MPORT_VERSION "2.8.7"
+#define MPORT_VERSION "2.8.8"
 
 #define MPORT_SETTING_MIRROR_REGION "mirror_region"
 #define MPORT_SETTING_TARGET_OS "target_os"
@@ -146,6 +146,11 @@ void mport_free_vec(void *);
 int mport_decompress_zstd(const char *, const char *);
 int mport_shell_register(const char *);
 int mport_shell_unregister(const char *);
+int mport_shell_unregister_file(const char *, const char *);
+int mport_touch(const char *);
+/*@null@*/ /*@observer@*/ const char *mport_tool_path(
+    /*@null@*/ const char *, const char *, /*@out@*/ char *, size_t);
+int mport_ldconfig_restart(mportInstance *);
 char *mport_str_remove(const char *str, const char ch);
 time_t mport_get_time(void);
 bool mport_check_answer_bool(char *answer);
@@ -207,6 +212,7 @@ bool mport_allow_old_release_env(void);
 bool mport_pkgmeta_is_stale_release(mportInstance *, const mportPackageMeta *);
 
 /* shared library analysis at package creation (shlib.c) */
+bool mport_is_linux_elf(/*@notnull@*/ /*@observer@*/ const char *, bool in_linux_tree);
 #define MPORT_SHLIB_NATIVE 0
 #define MPORT_SHLIB_COMPAT_32 1
 #define MPORT_SHLIB_LINUX 2
@@ -364,6 +370,12 @@ int mport_script_run_child(mportInstance *, int, int *, int, const char *);
 #define MPORT_CHROOT_BIN "/usr/sbin/chroot"
 #define MPORT_MAKE_BIN "/usr/bin/make"
 #define MPORT_SYSRC_BIN "/usr/sbin/sysrc"
+#define MPORT_SERVICE_BIN "/usr/sbin/service"
+#define MPORT_KLDLOAD_BIN "/sbin/kldload"
+#define MPORT_KLDXREF_BIN "/usr/sbin/kldxref"
+#define MPORT_SETFACL_BIN "/bin/setfacl"
+/* statically linked fallbacks for the above; see mport_tool_path() */
+#define MPORT_RESCUE_DIR "/rescue"
 
 #define MPORT_URL_MAX 512
 

@@ -67,6 +67,11 @@ mport_list_print(mportInstance *mport, mportListPrint *print)
 
 	packs = packs_orig;
 	while (*packs != NULL) {
+		if (print->filter_type && (*packs)->type != print->type) {
+			packs++;
+			continue;
+		}
+
 		if (print->update) {
 			if (mport_index_lookup_pkgname(mport, (*packs)->name, &indexEntries) !=
 			    MPORT_OK) {

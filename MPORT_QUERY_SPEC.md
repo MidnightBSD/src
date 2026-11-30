@@ -32,6 +32,7 @@ Scalar fields:
 - `%a`: automatic flag, `1` or `0`
 - `%k`: locked flag, `1` or `0`
 - `%t`: install timestamp
+- `%T`: package type, `app` or `system`
 - `%s` or `%sb`: flat size in bytes
 - `%sh` or `%h`: human-readable flat size
 - `%M`: installed package message
@@ -60,7 +61,8 @@ The v1 expression engine supports scalar checks over the same scalar format
 fields:
 
 - truth checks, such as `%k`
-- equality and inequality with `=` and `!=`
+- equality and inequality with `=` and `!=`, such as `%T=system` to select
+  operating system packages
 - glob matching with `~`
 - version comparisons with `<`, `<=`, `>`, and `>=`
 - boolean `&&`, `||`, and leading `!`

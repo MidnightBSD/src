@@ -439,8 +439,7 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 			}
 			break;
 		case ASSET_LDCONFIG:
-			if (mport_xsystem(mport,
-				"/usr/sbin/service ldconfig restart > /dev/null") != MPORT_OK) {
+			if (mport_ldconfig_restart(mport) != MPORT_OK) {
 				mport_call_msg_cb(
 				    mport, "Could not run ldconfig: %s", mport_err_string());
 			}
@@ -804,8 +803,12 @@ is_safe_to_delete_dir(mportInstance *mport, mportPackageMeta *pack,
 		return false;
 	}
 
-	/* Check if the path is a system directory */
-	if (pack->type == MPORT_TYPE_APP && mport_is_system_mtree_dir(asset_path)) {
+	/*
+	 * Never remove a system directory, whatever the package type.  System
+	 * packages will need their own rules for this; until those exist they
+	 * get the same protection as applications.
+	 */
+	if (mport_is_system_mtree_dir(asset_path)) {
 		mport_call_msg_cb(mport, "Skipping removal of system directory: '%s'", path);
 		return false;
 	}
@@ -898,8 +901,7 @@ run_unldconfig(mportInstance *mport, mportPackageMeta *pkg)
 
 		switch (type) {
 		case ASSET_LDCONFIG:
-			if (mport_xsystem(mport,
-				"/usr/sbin/service ldconfig restart > /dev/null") != MPORT_OK) {
+			if (mport_ldconfig_restart(mport) != MPORT_OK) {
 				goto UNLDCONFIG_ERROR;
 			}
 			break;

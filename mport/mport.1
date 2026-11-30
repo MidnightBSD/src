@@ -23,7 +23,7 @@
 .\" SUCH DAMAGE.
 .\"
 .\"
-.Dd October 23, 2026
+.Dd November 30, 2026
 .Dt MPORT 1
 .Os
 .Sh NAME
@@ -141,6 +141,7 @@
 .Pp
 .Nm
 .Cm list
+.Op Fl t Ar type
 .Op Cm updates | Cm up | Cm prime
 .Pp
 .Nm
@@ -458,7 +459,7 @@ If a requested package is not available in the package index and a populated
 tree is present,
 .Nm
 prints guidance for installing a matching port or searching the ports tree.
-.It Cm list Op Cm updates | Cm up | Cm prime
+.It Cm list Oo Fl t Ar type Oc Op Cm updates | Cm up | Cm prime
 Without arguments, list installed packages.
 The
 .Cm updates
@@ -468,6 +469,14 @@ subcommand lists installed packages with updates available.
 The
 .Cm prime
 subcommand lists packages installed explicitly rather than as dependencies.
+With
+.Fl t ,
+list only packages of the given
+.Ar type ,
+.Dq app
+for application packages or
+.Dq system
+for operating system packages.
 .It Cm lock Ar package
 Prevent a package from being modified by upgrade or delete operations.
 .It Cm locks
@@ -547,6 +556,13 @@ for automatic install flag,
 for locked flag,
 .Ql \&%t
 for install timestamp,
+.Ql \&%T
+for package type
+.Po
+.Ql app
+or
+.Ql system
+.Pc ,
 .Ql \&%s
 or
 .Ql \&%sb
@@ -626,7 +642,8 @@ repository default,
 offers to switch it to the package built for the current default.
 If both versions remain available, the old version may instead be retained.
 .It Cm upgrade
-Upgrade all installed packages to the newest available versions.
+Upgrade all installed application packages to the newest available versions.
+System packages, which make up the operating system, are skipped.
 Packages that are still registered for an older MidnightBSD release are
 updated first, lowest-level dependencies before the packages that use them,
 so that nothing is upgraded against libraries from the previous release.

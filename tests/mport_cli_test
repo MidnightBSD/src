@@ -108,6 +108,25 @@ smoke_vector_paths_body()
 		"${MPORT_BIN}" -U search mport
 }
 
+atf_test_case locks_runs_in_process
+locks_runs_in_process_head()
+{
+	atf_set "descr" "mport locks lists locked packages without exec'ing mport.list (registry required)"
+}
+locks_runs_in_process_body()
+{
+	if [ ! -f /var/db/mport/master.db ]; then
+		atf_skip "no local package registry at /var/db/mport/master.db"
+	fi
+
+	# same listing as mport.list -l, which it used to exec from /usr/libexec
+	atf_check -s exit:0 -o save:expected -e ignore \
+		"$(atf_get_srcdir)/../libexec/mport.list/mport.list" -l
+	# an empty PATH and no /usr/libexec lookup: the command must not need either
+	atf_check -s exit:0 -o file:expected -e not-match:"AddressSanitizer" \
+		env PATH= "${MPORT_BIN}" locks
+}
+
 atf_test_case config_abi_derived
 config_abi_derived_head()
 {
@@ -200,6 +219,36 @@ which_exit_status_body()
 		"${MPORT_BIN}" -c "${PWD}/root" which /usr/local/bin/no-such-file
 }
 
+atf_test_case list_filters_by_type
+list_filters_by_type_head()
+{
+	atf_set "descr" "mport list -t lists only packages of the given type and rejects other types"
+	atf_set "require.user" "root"
+	atf_set "require.progs" "sqlite3"
+}
+list_filters_by_type_body()
+{
+	setup_gperf_chroot
+	sqlite3 root/var/db/mport/master.db \
+		"INSERT INTO packages (pkg, version, origin, prefix, lang, options, status, comment, os_release, cpe, locked, deprecated, expiration_date, no_provide_shlib, flavor, automatic, install_date, type, flatsize) VALUES ('osbase', '4.1', 'base/osbase', '/', '', '', 'clean', 'Base system', '4.1', '', 0, '', 0, 0, '', 0, 0, 1, 0);"
+
+	atf_check -s exit:0 -o save:system -e empty \
+		"${MPORT_BIN}" -c "${PWD}/root" list -t system
+	atf_check -s exit:0 -o match:"^osbase-4.1" grep osbase system
+	atf_check -s exit:1 -o empty grep gperf system
+
+	atf_check -s exit:0 -o save:app -e empty \
+		"${MPORT_BIN}" -c "${PWD}/root" list -t app
+	atf_check -s exit:0 -o match:"^gperf-3.1" grep gperf app
+	atf_check -s exit:1 -o empty grep osbase app
+
+	atf_check -s exit:0 -o inline:"gperf\n\n" -e empty \
+		"${MPORT_BIN}" -c "${PWD}/root" list -t app prime
+
+	atf_check -s exit:1 -o ignore -e match:"Invalid package type" \
+		"${MPORT_BIN}" -c "${PWD}/root" list -t System
+}
+
 # a chroot under root/ registering one package, gperf, with an mtree spec
 setup_gperf_chroot()
 {
@@ -238,7 +287,9 @@ atf_init_test_cases()
 	atf_add_test_case global_option_before_subcommand
 	atf_add_test_case global_option_before_info
 	atf_add_test_case smoke_vector_paths
+	atf_add_test_case locks_runs_in_process
 	atf_add_test_case config_abi_derived
 	atf_add_test_case verify_skips_untrusted_chroot_mtree
 	atf_add_test_case which_exit_status
+	atf_add_test_case list_filters_by_type
 }

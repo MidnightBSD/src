@@ -49,7 +49,7 @@
 #include <spawn.h>
 #include <poll.h>
 #include <libgen.h>
-#include <unistd.h>
+#include <paths.h>
 #include <libelf.h>
 #include <gelf.h>
 
@@ -553,14 +553,171 @@ mport_shell_register(const char *shell_file)
 	return (MPORT_OK);
 }
 
+/*
+ * Remove every line of shells_path that is exactly shell_file.  The file is
+ * rewritten through a temporary in the same directory and renamed into place,
+ * keeping its owner and mode, so a failure leaves the original untouched.
+ */
+int
+mport_shell_unregister_file(const char *shells_path, const char *shell_file)
+{
+	char tmp[FILENAME_MAX];
+	struct stat st;
+	FILE *in;
+	FILE *out;
+	char *line = NULL;
+	size_t cap = 0;
+	ssize_t len;
+	int fd;
+
+	if (shells_path == NULL || shell_file == NULL || shell_file[0] != '/')
+		RETURN_ERROR(MPORT_ERR_FATAL, "Shell to unregister is invalid.");
+
+	if ((in = fopen(shells_path, "re")) == NULL) {
+		/* no shells file means nothing is registered */
+		if (errno == ENOENT)
+			return (MPORT_OK);
+		RETURN_ERRORX(
+		    MPORT_ERR_FATAL, "Unable to open %s: %s", shells_path, strerror(errno));
+	}
+
+	if (fstat(fileno(in), &st) == -1 ||
+	    snprintf(tmp, sizeof(tmp), "%s.XXXXXX", shells_path) >= (int)sizeof(tmp) ||
+	    (fd = mkostemp(tmp, O_CLOEXEC)) == -1) {
+		(void)fclose(in);
+		RETURN_ERRORX(MPORT_ERR_FATAL, "Unable to create temporary file for %s: %s",
+		    shells_path, strerror(errno));
+	}
+
+	if ((out = fdopen(fd, "w")) == NULL) {
+		(void)close(fd);
+		goto fail;
+	}
+
+	while ((len = getline(&line, &cap, in)) != -1) {
+		size_t n = (size_t)len;
+
+		if (n > 0 && line[n - 1] == '\n')
+			n--;
+		if (n == strlen(shell_file) && strncmp(line, shell_file, n) == 0)
+			continue;
+		if (fwrite(line, 1, (size_t)len, out) != (size_t)len) {
+			(void)fclose(out);
+			goto fail;
+		}
+	}
+	free(line);
+	line = NULL;
+
+	if (ferror(in) != 0 || fchmod(fileno(out), st.st_mode & ALLPERMS) == -1 ||
+	    fchown(fileno(out), st.st_uid, st.st_gid) == -1) {
+		(void)fclose(out);
+		goto fail;
+	}
+	if (fclose(out) != 0 || rename(tmp, shells_path) == -1)
+		goto fail;
+
+	(void)fclose(in);
+	return (MPORT_OK);
+
+fail:
+	free(line);
+	(void)fclose(in);
+	(void)unlink(tmp);
+	RETURN_ERRORX(MPORT_ERR_FATAL, "Unable to rewrite %s: %s", shells_path, strerror(errno));
+}
+
 int
 mport_shell_unregister(const char *shell_file)
 {
-	if (shell_file == NULL)
-		RETURN_ERROR(MPORT_ERR_FATAL, "Shell to unregister is invalid.");
+	return mport_shell_unregister_file(_PATH_SHELLS, shell_file);
+}
 
-	return mport_xsystem(NULL, "/usr/bin/grep -v %s %s > %s.bak && mv %s.bak %s", shell_file,
-	    _PATH_SHELLS, _PATH_SHELLS, _PATH_SHELLS, _PATH_SHELLS);
+/*
+ * touch(1) without the fork: bump the access and modification times of path
+ * to now, creating an empty file when it does not exist.
+ */
+int
+mport_touch(const char *path)
+{
+	int fd;
+
+	if (path == NULL || path[0] == '\0')
+		RETURN_ERROR(MPORT_ERR_FATAL, "Path to touch is invalid.");
+
+	if (utimensat(AT_FDCWD, path, NULL, 0) == 0)
+		return (MPORT_OK);
+	if (errno != ENOENT)
+		RETURN_ERRORX(MPORT_ERR_FATAL, "Unable to touch %s: %s", path, strerror(errno));
+
+	if ((fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, DEFFILEMODE)) == -1)
+		RETURN_ERRORX(MPORT_ERR_FATAL, "Unable to create %s: %s", path, strerror(errno));
+	(void)close(fd);
+
+	return (MPORT_OK);
+}
+
+/*
+ * Locate a base-system helper.  path is where the tool normally lives
+ * ("/usr/sbin/mtree").  When that is not executable, fall back to the
+ * statically linked copy of the same name in /rescue, so a rescue build of
+ * mport keeps working with /usr unmounted or the shared libraries broken.
+ *
+ * root is the tree the command will run in when it is spawned through
+ * chroot(8) (mport->root); pass NULL or "" for a command run directly.  The
+ * returned path is relative to that root -- either path itself or buf -- and
+ * is NULL when the tool is in neither place.
+ */
+/*@null@*/ /*@observer@*/ const char *
+mport_tool_path(/*@null@*/ const char *root, const char *path, /*@out@*/ char *buf, size_t buflen)
+{
+	char probe[FILENAME_MAX];
+	const char *base;
+
+	if (path == NULL || path[0] != '/' || buf == NULL || buflen == 0)
+		return (NULL);
+	buf[0] = '\0';
+	if (root == NULL)
+		root = "";
+
+	if (snprintf(probe, sizeof(probe), "%s%s", root, path) < (int)sizeof(probe) &&
+	    access(probe, X_OK) == 0)
+		return (path);
+
+	base = strrchr(path, '/') + 1;
+	if (*base == '\0' ||
+	    snprintf(buf, buflen, "%s/%s", MPORT_RESCUE_DIR, base) >= (int)buflen ||
+	    snprintf(probe, sizeof(probe), "%s%s", root, buf) >= (int)sizeof(probe) ||
+	    access(probe, X_OK) != 0) {
+		buf[0] = '\0';
+		return (NULL);
+	}
+
+	return (buf);
+}
+
+/*
+ * Rebuild the run-time linker hints through "service ldconfig restart".
+ * Without service(8) -- a rescue environment -- there is nothing to restart
+ * the hints with, so say so and carry on rather than fail the package.
+ */
+int
+mport_ldconfig_restart(mportInstance *mport)
+{
+	char buf[FILENAME_MAX];
+	const char *service;
+
+	service = mport_tool_path(
+	    mport == NULL ? NULL : mport->root, MPORT_SERVICE_BIN, buf, sizeof(buf));
+	if (service == NULL) {
+		if (mport != NULL)
+			mport_call_msg_cb(mport,
+			    "%s not found; skipping ldconfig restart. Run it once the system is repaired.",
+			    MPORT_SERVICE_BIN);
+		return (MPORT_OK);
+	}
+
+	return mport_xsystem(mport, "%s ldconfig restart > /dev/null", service);
 }
 
 /**
@@ -729,11 +886,27 @@ int
 mport_exec_kldxref(mportInstance *mport, const char *file)
 {
 	char *argv[3];
+	char buf[FILENAME_MAX];
+	const char *kldxref;
 
 	if (file == NULL)
 		RETURN_ERROR(MPORT_ERR_FATAL, "kldxref path is undefined.");
 
-	argv[0] = "/usr/sbin/kldxref";
+	/*
+	 * No kldxref(8), as in a rescue environment: the modules are in place
+	 * and only the linker hints are stale, so say so and carry on.
+	 */
+	kldxref = mport_tool_path(
+	    mport == NULL ? NULL : mport->root, MPORT_KLDXREF_BIN, buf, sizeof(buf));
+	if (kldxref == NULL) {
+		if (mport != NULL)
+			mport_call_msg_cb(mport,
+			    "%s not found; skipping it. Run \"kldxref %s\" once the system is repaired.",
+			    MPORT_KLDXREF_BIN, file);
+		return (MPORT_OK);
+	}
+
+	argv[0] = (char *)kldxref;
 	argv[1] = (char *)file;
 	argv[2] = NULL;
 
@@ -752,22 +925,29 @@ mport_exec_command(mportInstance *mport, const char *path, char *const argv[], b
 	char **spawn_argv = NULL;
 	char *const *run_argv = argv;
 	const char *run_path = path;
+	char chroot_buf[FILENAME_MAX];
+	const char *chroot_bin;
 
 	while (argv[argc] != NULL)
 		argc++;
 
 	if (mport != NULL && *(mport->root) != '\0') {
+		chroot_bin =
+		    mport_tool_path(NULL, MPORT_CHROOT_BIN, chroot_buf, sizeof(chroot_buf));
+		if (chroot_bin == NULL)
+			RETURN_ERRORX(MPORT_ERR_FATAL, "%s not found", MPORT_CHROOT_BIN);
+
 		spawn_argv = calloc(argc + 3, sizeof(char *));
 		if (spawn_argv == NULL)
 			RETURN_ERROR(MPORT_ERR_FATAL, "Couldn't allocate command argv.");
 
-		spawn_argv[0] = MPORT_CHROOT_BIN;
+		spawn_argv[0] = (char *)chroot_bin;
 		spawn_argv[1] = mport->root;
 		for (size_t i = 0; i < argc; i++)
 			spawn_argv[i + 2] = argv[i];
 
 		run_argv = spawn_argv;
-		run_path = MPORT_CHROOT_BIN;
+		run_path = chroot_bin;
 	}
 
 	if ((error = posix_spawn_file_actions_init(&action)) != 0) {
@@ -853,8 +1033,18 @@ mport_xsystem(mportInstance *mport, const char *fmt, ...)
 
 	if (mport != NULL && *(mport->root) != '\0') {
 		char *chroot_cmd;
-		if (asprintf(&chroot_cmd, "%s %s %s", MPORT_CHROOT_BIN, mport->root, cmnd) == -1)
+		char chroot_buf[FILENAME_MAX];
+		const char *chroot_bin =
+		    mport_tool_path(NULL, MPORT_CHROOT_BIN, chroot_buf, sizeof(chroot_buf));
+
+		if (chroot_bin == NULL) {
+			free(cmnd);
+			RETURN_ERRORX(MPORT_ERR_FATAL, "%s not found", MPORT_CHROOT_BIN);
+		}
+		if (asprintf(&chroot_cmd, "%s %s %s", chroot_bin, mport->root, cmnd) == -1) {
+			free(cmnd);
 			RETURN_ERROR(MPORT_ERR_FATAL, "Couldn't allocate xsystem chroot string.");
+		}
 
 		free(cmnd);
 		cmnd = chroot_cmd;

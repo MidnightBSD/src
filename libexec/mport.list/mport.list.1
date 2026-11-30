@@ -23,7 +23,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd April 19, 2026
+.Dd November 30, 2026
 .Dt MPORT.LIST 1
 .Os
 .Sh NAME
@@ -37,6 +37,7 @@
 .Op Fl o
 .Op Fl p
 .Op Fl q
+.Op Fl t Ar type
 .Op Fl u
 .Op Fl U
 .Op Fl v
@@ -59,6 +60,11 @@ Include package origins in the output.
 List only explicitly installed packages.
 .It Fl q
 Use quiet output.
+.It Fl t Ar type
+List only packages of the given type,
+.Dq app
+or
+.Dq system .
 .It Fl u
 Show installed packages with updates available.
 .It Fl U
@@ -75,6 +81,9 @@ List installed packages with available updates:
 .Pp
 List locked packages:
 .Dl $ mport.list -l
+.Pp
+List installed operating system packages:
+.Dl $ mport.list -q -t system
 .Sh SEE ALSO
 .Xr mport 1
 .Sh HISTORY
