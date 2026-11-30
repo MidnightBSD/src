@@ -1,5 +1,6 @@
 
 SUBDIR=	librescue \
-	rescue
+	rescue \
+	mport
 
 .include <bsd.subdir.mk>

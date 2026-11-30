@@ -41,23 +41,26 @@ that must be refreshed by hand each import):
     sets it unconditionally since sys/capsicum.h is always present in base.
   - usr.sbin/mport/Makefile and libexec/mport.*/Makefile normally need no change
     (single-source PROG builds), but re-check if upstream adds files there.
+  - rescue/mport/ (added for 2.8.8) builds statically linked mport,
+    mport.create, mport.delete and mport.install into /rescue as four
+    separate binaries, not as part of the crunched rescue(8).  It replaces
+    upstream's rescue/ and mk/static.mk, which are not used in src:
+    rescue/mport/Makefile.inc sets NO_SHARED and LIBADD= mport, and
+    src.libnames.mk adds libmport's dependencies (_DP_mport) for the static
+    link.  When upstream changes the rescue program list (contrib/mport/
+    rescue/Makefile), update rescue/mport/Makefile to match.  When libmport
+    gains a library dependency, update _DP_mport in share/mk/src.libnames.mk.
 
 Local patches applied on top of upstream:
 
-  - stable/4.1 ONLY (src commit 6155a43d96, "mport: fix ohash callback guard
-    on stable/4.1"): libmport/upgrade.c raises the ohash-signature guard from
-    __MidnightBSD_version >= 401002 to >= 402000, because stable/4.1 (401003)
-    still ships the old ohash API.  Git carries this through subtree merges
-    automatically unless upstream touches those lines; re-check after each
-    import.  Not applied on master or stable/4.0.
-  - master/stable/4.0: (none) The former MidnightBSD ohash-callback fix in
-    libmport/upgrade.c (src commit 526a71f9af, "fix upgrade.c ohash callback
-    signatures after ohash update") was folded UPSTREAM as of mport 2.8.0,
-    guarded by "#if defined(__MidnightBSD__) && __MidnightBSD_version >= 401002".
-    Do NOT re-apply it; upstream now handles both old and new ohash signatures.
+  - (none) The ohash callback signatures in libmport/upgrade.c are selected
+    upstream with "__MidnightBSD_version >= 402000" as of mport 2.8.8, which
+    also covers stable/4.1 and stable/4.0 (old ohash API).  This replaces
+    the stable/4.1-only src commit 6155a43d96; do not re-apply it.
 
 Notes:
-  - Verify builds after each import: lib/libmport, usr.sbin/mport, libexec/mport.*
+  - Verify builds after each import: lib/libmport, usr.sbin/mport, libexec/mport.*,
+    rescue/mport (check that all four binaries are statically linked)
   - MPORT_OSVERSION / MPORT_MASTER_VERSION in libmport/mport_private.h are
     maintained upstream (MidnightBSD's own repo), so they carry through the
     vendor import unchanged.
