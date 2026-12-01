@@ -77,13 +77,59 @@ DVD.  Network-only installation failures are reported and return the user to
 the package menu; they do not invalidate an otherwise completed base-system
 installation.
 
-## Future system packages
+## Test catalogs for system packages
 
-Installing the base operating system as mport packages is deliberately out of
-scope.  The media layout and full index preserve `packages.type`, so a future
-pkgbase-like installer can use system packages (`type = 1`) without changing
-the third-party application menu.  Base-system extraction and application
-selection should remain separate until that work is designed and implemented.
+This target requires a vendored mport release that includes the system catalog
+producer. Once that release is imported, build and stage its tools with world.
+
+After building world and the primary kernel from the same source tree and
+object directory, run the rootless staging targets with fresh staging paths.
+Use the same `TARGET` and `TARGET_ARCH` as the builds. Then create the signed
+mport catalog with an explicit package revision and signing key.
+
+```sh
+make stage-packages WSTAGEDIR=/build/worldstage KSTAGEDIR=/build/kernelstage
+make create-system-packages \
+    WSTAGEDIR=/build/worldstage KSTAGEDIR=/build/kernelstage \
+    MPORT_SYSTEM_VERSION=4.2.1 \
+    MPORT_SYSTEM_SIGNING_KEY=/secure/mport-system-signing.pem \
+    MPORT_SYSTEM_REPO=/build/mport-system-repo/4.2.1
+```
+
+`create-system-packages` reads `METALOG` from the world stage and `kernel.meta`
+from the kernel stage. The signed catalog release comes from `newvers.sh` and
+the machine is `TARGET`, matching `uname -m` on the target. The package
+revision is independent of the catalog release. Keep the private key on the
+build host and distribute its public key through a trusted channel.
+
+The default profile, `release/packages/mport-base.profile`, contains core
+libraries, runtime, rc, rescue, and the primary kernel. It is intended for
+jail and pre-boot validation. A profile override can be supplied with
+`MPORT_SYSTEM_PROFILE`. Each line names one group followed by its required
+groups, which must be listed earlier in the file. The default builder is the
+static `mport.create` from the world build. Use `MPORT_SYSTEM_CREATE` to select
+a compatible host-native builder when cross-building.
+
+The catalog and bundles are written together to a new repository directory.
+Copy that directory and the public key into a prepared target root. For an
+initial registration in an empty target, run the static updater from the
+build host as shown below.
+
+```sh
+/rescue/mport -c /path/to/target system-upgrade --bootstrap \
+    /repo/catalog /repo/catalog.sig /public.pem
+```
+
+For an amd64 UFS multi-user smoke test, use
+`MPORT_SYSTEM_PROFILE=release/packages/mport-vm.profile` with a kernel stage
+that includes `ipfw.ko`. Supply the VM's partition layout, `fstab`, and loader
+settings. The test profile includes the startup tools, `/usr/sbin/mport` and
+its shared libraries, and the static tools in `/rescue`.
+System finalization verifies the packaged `/var/empty` and sets `schg`.
+
+This target is invoked explicitly. Release media still start from distribution
+sets and the DVD application repository follows the workflow above. Production
+release images and base installer support are follow-up work.
 
 ## Validation checklist
 

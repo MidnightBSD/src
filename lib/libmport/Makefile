@@ -72,4 +72,9 @@ MK_PROFILE=no
 
 LIBADD=	md archive lzma z elf fetch sqlite3 ucl pthread util zstd
 
+.if exists(${MPORTDIR}/libmport/system_upgrade.c)
+SRCS+=	config.c config_merge.c system_upgrade.c
+LIBADD+=	crypto
+.endif
+
 .include <bsd.lib.mk>

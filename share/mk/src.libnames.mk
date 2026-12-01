@@ -457,6 +457,9 @@ _DP_osmvendor=	ibumad pthread
 
 _DP_msearch=	sqlite3 magic z
 _DP_mport=	md archive lzma z elf fetch sqlite3 ucl pthread util zstd
+.if exists(${SRCTOP}/contrib/mport/libmport/system_upgrade.c)
+_DP_mport+=	crypto
+.endif
 _DP_mj=         bz2 crypto z
 _DP_dns_sd=	pthread
 _DP_nss_dnssd=	dns_sd
