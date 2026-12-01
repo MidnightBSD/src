@@ -11,23 +11,16 @@ on:
 
 jobs:
   midnightbsd:
-    name: build (MidnightBSD 4.0.4)
+    name: build (MidnightBSD)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    defaults:
-      run:
-        shell: cpa.sh {0}
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Setup VM
-        uses: cross-platform-actions/action@v1.2.0
+      - uses: actions/checkout@v7
+      - name: Test in MidnightBSD
+        uses: vmactions/midnightbsd-vm@v1
         with:
-          operating_system: midnightbsd
-          version: '4.0.4'
-
-      - name: Build on MidnightBSD
-        run: |
-            sudo env ASSUME_ALWAYS_YES=yes mport install atf || true
+          prepare: |
+            mport install atf || true 
+          run: |
             make
-            sudo kyua test -k tests/Kyuafile
+            kyua test -k tests/Kyuafile

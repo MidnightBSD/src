@@ -152,8 +152,7 @@ find_file_with_prefix(const char *dir, const char *prefix)
 		char *version;
 		size_t version_len;
 
-		if (name_len <= prefix_len + suffix_len ||
-		    strncmp(name, prefix, prefix_len) != 0 ||
+		if (name_len <= prefix_len + suffix_len || strncmp(name, prefix, prefix_len) != 0 ||
 		    strcmp(name + name_len - suffix_len, suffix) != 0)
 			continue;
 
@@ -380,8 +379,8 @@ dependency_is_current(mportInstance *mport, const char *depend_pkg)
 		    sqlite3_column_int(stmt, 1) != 0)
 			ret = 1;
 		else
-			ret = mport_shlibs_superseded(mport,
-			    (const char *)sqlite3_column_text(stmt, 2), system_os_release);
+			ret = mport_shlibs_superseded(
+			    mport, (const char *)sqlite3_column_text(stmt, 2), system_os_release);
 		break;
 	case SQLITE_DONE:
 		ret = 0;
@@ -435,6 +434,7 @@ mport_install_primative_impl(
 		GOTO_CLEANUP_ON_MPORT_ERR(mport_bundle_read_prep_for_install(mport, bundle));
 		GOTO_CLEANUP_ON_MPORT_ERR(mport_pkgmeta_read_stub(mport, &pkgs));
 
+		GOTO_CLEANUP_ON_MPORT_ERR(mport_check_mutation_type(mport, pkgs[0]));
 		if (!mport_is_age_verified(mport, pkgs[0])) {
 			mport_call_msg_cb(mport,
 			    "Unable to install %s-%s: package is age restricted and user does not meet the requirements.",
@@ -548,7 +548,8 @@ mport_install_primative_impl(
 
 			saved_force = mport->force;
 			mport->force = false;
-			dep_ret = mport_install_primative(mport, dep_filename, prefix, MPORT_AUTOMATIC);
+			dep_ret =
+			    mport_install_primative(mport, dep_filename, prefix, MPORT_AUTOMATIC);
 			mport->force = saved_force;
 			if (dep_ret != MPORT_OK) {
 				mport_call_msg_cb(
@@ -577,7 +578,10 @@ mport_install_primative_impl(
 	GOTO_CLEANUP_ON_MPORT_ERR(mport_bundle_read_prep_for_install(mport, bundle));
 	GOTO_CLEANUP_ON_MPORT_ERR(mport_pkgmeta_read_stub(mport, &pkgs));
 
-	for (i = 0; *(pkgs + i) != NULL; i++) {
+	for (i = 0; pkgs[i] != NULL; i++)
+		GOTO_CLEANUP_ON_MPORT_ERR(mport_check_mutation_type(mport, pkgs[i]));
+
+	for (i = 0; pkgs[i] != NULL; i++) {
 		pkg = pkgs[i];
 		pkg->automatic = automatic;
 		pkg->install_date = mport_get_time();
@@ -597,8 +601,7 @@ mport_install_primative_impl(
 		    MPORT_OK) {
 			if (registered != NULL && registered[0] != NULL) {
 				if (mport->force) {
-					pkg->automatic =
-					    registered[0]->automatic; // honor old flag
+					pkg->automatic = registered[0]->automatic; // honor old flag
 				}
 				mport_pkgmeta_vec_free(registered);
 				registered = NULL;
@@ -660,8 +663,8 @@ mport_install_primative_impl(
 		 * Files the installed copy owns are not conflicts: the file check
 		 * matches on package name, whatever release the copy is from.
 		 */
-		precheck_flags =
-		    MPORT_PRECHECK_BUNDLE_OS | MPORT_PRECHECK_DEPENDS | MPORT_PRECHECK_CONFLICTS;
+		precheck_flags = MPORT_PRECHECK_BUNDLE_OS | MPORT_PRECHECK_DEPENDS |
+		    MPORT_PRECHECK_CONFLICTS | MPORT_PRECHECK_PROTECTED_FILES;
 		if (!mport->force)
 			precheck_flags |= MPORT_PRECHECK_FILE_CONFLICTS;
 		if (mport_check_preconditions(mport, pkg, precheck_flags) != MPORT_OK) {

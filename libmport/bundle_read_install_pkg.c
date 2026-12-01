@@ -85,7 +85,7 @@ static int create_depends(mportInstance *mport, mportPackageMeta *pkg);
 static int create_annotations(mportInstance *mport, mportPackageMeta *pkg);
 
 static int create_dir_asset_fd(mportInstance *, const char *, const char *, mode_t, int *);
-static int apply_dir_asset_attrs(int, mportAssetListEntry *, uid_t, gid_t);
+static int apply_dir_asset_attrs(int, const mportAssetListEntry *, uid_t, gid_t, bool);
 static int insert_autodir_assets(mportInstance *, sqlite3_stmt *, mportPackageMeta *,
     mportAssetList *, mportAssetList *, const char *);
 
@@ -106,6 +106,12 @@ int
 mport_bundle_read_install_pkg(mportInstance *mport, mportBundleRead *bundle, mportPackageMeta *pkg,
     /*@null@*/ const char *prev_version)
 {
+	bundle->system = mport->systemTransaction;
+	if (bundle->system) {
+		if (do_actual_install(mport, bundle, pkg) != MPORT_OK)
+			RETURN_CURRENT_ERROR;
+		return mark_complete(mport, pkg);
+	}
 	if (do_pre_install(mport, bundle, pkg) != MPORT_OK) {
 		RETURN_CURRENT_ERROR;
 	}
@@ -258,9 +264,9 @@ get_file_count(mportInstance *mport, char *pkg_name, int *file_total)
 		RETURN_ERROR(MPORT_ERR_FATAL, "pkg_name is null");
 
 	if (mport_db_prepare(mport->db, &count,
-		"SELECT COUNT(*) FROM stub.assets WHERE (type=%i or type=%i or type=%i or type=%i or type=%i or type=%i) AND pkg=%Q",
+		"SELECT COUNT(*) FROM stub.assets WHERE (type=%i or type=%i or type=%i or type=%i or type=%i or type=%i or type=%i) AND pkg=%Q",
 		ASSET_FILE, ASSET_SAMPLE, ASSET_SHELL, ASSET_FILE_OWNER_MODE,
-		ASSET_SAMPLE_OWNER_MODE, ASSET_INFO, pkg_name) != MPORT_OK) {
+		ASSET_SAMPLE_OWNER_MODE, ASSET_INFO, ASSET_CONFIG, pkg_name) != MPORT_OK) {
 		sqlite3_finalize(count);
 		RETURN_CURRENT_ERROR;
 	}
@@ -495,19 +501,22 @@ out:
 }
 
 static int
-apply_dir_asset_attrs(int dirfd, mportAssetListEntry *e, uid_t default_uid, gid_t default_gid)
+apply_dir_asset_attrs(int dirfd, /*@notnull@*/ /*@observer@*/ /*@in@*/ const mportAssetListEntry *e,
+    uid_t default_uid, gid_t default_gid, bool system)
 {
 	struct stat sb;
 	mode_t *dirset = NULL;
 	mode_t dirnewmode;
 	uid_t dir_uid = default_uid;
 	gid_t dir_gid = default_gid;
+	bool immutable;
 
 	if (fstat(dirfd, &sb) == -1)
 		RETURN_ERRORX(
 		    MPORT_ERR_FATAL, "Unable to stat directory %s: %s", e->data, strerror(errno));
 	if (!S_ISDIR(sb.st_mode))
 		RETURN_ERRORX(MPORT_ERR_FATAL, "%s is not a directory", e->data);
+	immutable = system && (sb.st_flags & (SF_IMMUTABLE | UF_IMMUTABLE)) != 0;
 
 	if (e->mode != NULL && e->mode[0] != '\0') {
 		dirset = setmode(e->mode);
@@ -516,7 +525,9 @@ apply_dir_asset_attrs(int dirfd, mportAssetListEntry *e, uid_t default_uid, gid_
 		dirnewmode = getmode(dirset, sb.st_mode);
 		free(dirset);
 		dirset = NULL;
-		if (fchmod(dirfd, dirnewmode) == -1)
+		/* Reapplying the same mode can fail on immutable system directories. */
+		if ((!immutable || (sb.st_mode & ALLPERMS) != (dirnewmode & ALLPERMS)) &&
+		    fchmod(dirfd, dirnewmode) == -1)
 			RETURN_ERRORX(MPORT_ERR_FATAL,
 			    "Unable to set permissions on directory %s: %s", e->data,
 			    strerror(errno));
@@ -527,8 +538,9 @@ apply_dir_asset_attrs(int dirfd, mportAssetListEntry *e, uid_t default_uid, gid_
 	if (e->group != NULL && e->group[0] != '\0')
 		dir_gid = mport_get_gid(e->group);
 
-	if ((e->owner != NULL && e->owner[0] != '\0') ||
-	    (e->group != NULL && e->group[0] != '\0')) {
+	if (((e->owner != NULL && e->owner[0] != '\0') ||
+		(e->group != NULL && e->group[0] != '\0')) &&
+	    (!immutable || sb.st_uid != dir_uid || sb.st_gid != dir_gid)) {
 		if (fchown(dirfd, dir_uid, dir_gid) == -1)
 			RETURN_ERROR(MPORT_ERR_FATAL, "Unable to change owner");
 	}
@@ -823,7 +835,8 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 				(void)snprintf(file, FILENAME_MAX, "%s/%s", cwd, e->data);
 				mport_triggers_touch_dir(mport, file);
 			}
-			if (apply_dir_asset_attrs(dirfd, e, owner, group) != MPORT_OK) {
+			if (apply_dir_asset_attrs(
+				dirfd, e, owner, group, mport->systemTransaction) != MPORT_OK) {
 				close(dirfd);
 				goto ERROR;
 			}
@@ -833,6 +846,31 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 			if (mport_run_asset_exec(mport, e->data, cwd, file) != MPORT_OK)
 				goto ERROR;
 			break;
+		case ASSET_CONFIG: {
+			char path[FILENAME_MAX];
+
+			if (e->data == NULL) {
+				SET_ERROR(MPORT_ERR_FATAL, "Configuration asset has no path");
+				goto ERROR;
+			}
+			if (mport_config_path(cwd, e->data, path, sizeof(path)) != MPORT_OK ||
+			    mport_bundle_read_next_entry(bundle, &entry) != MPORT_OK)
+				goto ERROR;
+			if (entry == NULL) {
+				SET_ERROR(MPORT_ERR_FATAL, "Missing configuration payload");
+				goto ERROR;
+			}
+			if (mport_config_install(mport, bundle, entry, pkg->name, path, e, false) !=
+			    MPORT_OK)
+				goto ERROR;
+			if (snprintf(file, sizeof(file), "%s%s", mport->root, path) >=
+			    (int)sizeof(file)) {
+				SET_ERROR(MPORT_ERR_FATAL, "Configuration path is too long");
+				goto ERROR;
+			}
+			(mport->progress_step_cb)(++file_count, file_total, path);
+			break;
+		}
 		case ASSET_FILE_OWNER_MODE:
 			/* FALLS THROUGH */
 		case ASSET_FILE:
@@ -853,7 +891,16 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 				goto ERROR;
 			}
 
-			if (e->data[0] == '/') {
+			if (mport->systemTransaction) {
+				char path[FILENAME_MAX];
+				if (mport_config_path(cwd, e->data, path, sizeof(path)) != MPORT_OK)
+					goto ERROR;
+				if (snprintf(file, sizeof(file), "%s%s", mport->root, path) >=
+				    (int)sizeof(file)) {
+					SET_ERROR(MPORT_ERR_FATAL, "System file path is too long");
+					goto ERROR;
+				}
+			} else if (e->data[0] == '/') {
 				(void)snprintf(file, FILENAME_MAX, "%s", e->data);
 			} else {
 				(void)snprintf(
@@ -882,12 +929,27 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 				goto ERROR;
 			}
 
+			const char *symlink = archive_entry_symlink(entry);
+			const char *hardlink = archive_entry_hardlink(entry);
+			bool system_symlink = mport->systemTransaction && symlink != NULL;
+			bool system_hardlink = mport->systemTransaction && hardlink != NULL;
+			if (system_symlink)
+				mport_system_link_digest(symlink, e->checksum);
+			if (system_hardlink) {
+				char target[FILENAME_MAX];
+				if (mport_config_path(cwd, hardlink, target, sizeof(target)) !=
+				    MPORT_OK)
+					goto ERROR;
+				/* The signed plan allows hardlinks only to an earlier payload. */
+				archive_entry_set_hardlink(entry, target);
+			}
+
 			archive_entry_set_pathname(entry, file);
 
 			if (mport_bundle_read_extract_next_file(bundle, entry) != MPORT_OK)
 				goto ERROR;
 
-			if (e->checksum != NULL && e->checksum[0] != '\0') {
+			if (!system_symlink && e->checksum[0] != '\0') {
 				char hash[65];
 				if (strlen(e->checksum) < 34) {
 					if (MD5File(file, hash) == NULL) {
@@ -928,6 +990,10 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 			 * non-regular file is left unmodified, as before, but is
 			 * still recorded in the database below.
 			 */
+			if (system_symlink || system_hardlink) {
+				(mport->progress_step_cb)(++file_count, file_total, file);
+				break;
+			}
 			filefd = open(file, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
 			if (filefd == -1 && errno != EMLINK && errno != ELOOP) {
 				SET_ERRORX(MPORT_ERR_FATAL, "Unable to open file %s: %s", file,
@@ -1190,7 +1256,7 @@ do_actual_install(mportInstance *mport, mportBundleRead *bundle, mportPackageMet
 		}
 		if (e->type == ASSET_FILE || e->type == ASSET_SAMPLE || e->type == ASSET_SHELL ||
 		    e->type == ASSET_FILE_OWNER_MODE || e->type == ASSET_SAMPLE_OWNER_MODE ||
-		    e->type == ASSET_INFO) {
+		    e->type == ASSET_INFO || e->type == ASSET_CONFIG) {
 			/* don't put the root in the database! */
 			if (sqlite3_bind_text(insert, 2, filePtr + strlen(mport->root), -1,
 				SQLITE_STATIC) != SQLITE_OK) {

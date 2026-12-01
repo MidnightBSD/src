@@ -53,10 +53,10 @@ struct table_entry {
 #define TABLE_SIZE 128
 
 /* the asset types mport.create archives as data files */
-#define DATA_ASSET_TYPES_SQL "type IN (%i, %i, %i, %i, %i, %i)"
+#define DATA_ASSET_TYPES_SQL "type IN (%i, %i, %i, %i, %i, %i, %i)"
 #define DATA_ASSET_TYPES                                                                       \
 	ASSET_FILE, ASSET_SAMPLE, ASSET_SHELL, ASSET_FILE_OWNER_MODE, ASSET_SAMPLE_OWNER_MODE, \
-	    ASSET_INFO
+	    ASSET_INFO, ASSET_CONFIG
 
 static int build_stub_db(
     mportInstance *, sqlite3 **, const char *, const char *, const char **, struct table_entry **);
@@ -397,6 +397,9 @@ build_stub_db(mportInstance *mport, sqlite3 **db, const char *tmpdir, const char
 	if (pkgs != unsort)
 		RETURN_ERRORX(MPORT_ERR_FATAL, "Sorted (%i) and unsorted (%i) counts do no match.",
 		    pkgs, unsort);
+
+	if (mport_bundle_set_format(*db) != MPORT_OK)
+		RETURN_CURRENT_ERROR;
 
 	/* Close the stub database handle, and reopen as read only to ensure that we don't
 	 * try to change it after this point

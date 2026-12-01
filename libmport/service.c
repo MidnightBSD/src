@@ -55,7 +55,7 @@ mport_start_stop_service(mportInstance *mport, mportPackageMeta *pack, service_a
 
 	// don't turn off services if MPORT_GUI is set.  This can drop someone out of an X session.
 	// TODO: we should handle this with triggers eventually.
-	if (getenv("MPORT_GUI") != NULL)
+	if (mport->systemTransaction || getenv("MPORT_GUI") != NULL)
 		return (MPORT_OK);
 
 	// if handle rc scripts is disabled, we don't need to do anything
