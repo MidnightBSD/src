@@ -2042,6 +2042,32 @@ stage-packages-kernel: .PHONY
 
 stage-packages: .PHONY stage-packages-world stage-packages-kernel
 
+# Build a signed mport catalog from an existing pair of NO_ROOT stages.
+MPORT_SYSTEM_PROFILE?=	${SRCTOP}/release/packages/mport-base.profile
+MPORT_SYSTEM_CREATE?=	${OBJTOP}/rescue/mport/mport.create/mport.create
+MPORT_SYSTEM_REPO?=	${OBJTOP}/mport-system-repo/${MPORT_SYSTEM_VERSION}
+
+.if make(create-system-packages)
+_MPORT_SYSTEM_RELEASE!=	sh ${SRCTOP:Q}/sys/conf/newvers.sh -V RELEASE | cut -d '"' -f 2
+.endif
+
+create-system-packages: .PHONY
+.if empty(MPORT_SYSTEM_VERSION) || empty(MPORT_SYSTEM_SIGNING_KEY)
+	@echo "Set MPORT_SYSTEM_VERSION and MPORT_SYSTEM_SIGNING_KEY." >&2
+	@false
+.else
+	@test -x ${MPORT_SYSTEM_CREATE:Q} || { \
+	    echo "Set MPORT_SYSTEM_CREATE to a native system-capable mport.create." >&2; \
+	    exit 1; \
+	}
+	@mkdir -p ${MPORT_SYSTEM_REPO:H:Q}
+	env MPORT_CREATE=${MPORT_SYSTEM_CREATE:Q} \
+	    sh ${SRCTOP:Q}/contrib/mport/release/create-system-repo.sh \
+	    ${WSTAGEDIR:Q} ${KSTAGEDIR:Q} ${MPORT_SYSTEM_PROFILE:Q} \
+	    ${_MPORT_SYSTEM_RELEASE:Q} ${TARGET:Q} ${MPORT_SYSTEM_VERSION:Q} \
+	    ${MPORT_SYSTEM_SIGNING_KEY:Q} ${MPORT_SYSTEM_REPO:Q}
+.endif
+
 _repodir: .PHONY
 	@mkdir -p ${REPODIR}
 

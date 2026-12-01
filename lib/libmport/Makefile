@@ -18,7 +18,7 @@ SRCS=	annotation.c asset.c color.c bundle_write.c bundle_read.c plist.c create_p
 		import_export.c upgrade.c update.c audit.c autoremove.c ping.c message.c \
 		service.c list.c \
 		lua.c lua_scripts.c age.c mtree.c pkgmeta_sort.c query.c shlib.c ports.c \
-		triggers.c abi.c
+		triggers.c abi.c config.c config_merge.c system_upgrade.c
 .PATH: ${MPORTDIR}/external/tllist
 INCS=	mport.h tllist.h
 
@@ -70,6 +70,6 @@ WARNS=	3
 
 MK_PROFILE=no
 
-LIBADD=	md archive lzma z elf fetch sqlite3 ucl pthread util zstd
+LIBADD=	md crypto archive lzma z elf fetch sqlite3 ucl pthread util zstd
 
 .include <bsd.lib.mk>
