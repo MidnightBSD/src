@@ -1,0 +1,299 @@
+#! /usr/libexec/atf-sh
+
+build_revision()
+{
+	rev=$1
+	repo="$PWD/root/repo$rev"
+	mkdir -p "$repo"
+	"$create" -T system -n test-runtime -v "$rev" -o "$repo/runtime.mport" \
+	    -s "$PWD/stage" -p "$PWD/plist" -P / -O base/runtime -t base -c runtime ||
+	    atf_fail "could not create revision $rev"
+	{
+		printf 'MPORT-SYSTEM-1 %s %s\n' "$(uname -r)" "$(uname -m)"
+		printf '%s runtime.mport\n' "$(sha256 -q "$repo/runtime.mport")"
+	} > "$repo/catalog"
+	atf_check -s exit:0 openssl dgst -sha256 -sign key.pem -out "$repo/catalog.sig" "$repo/catalog"
+}
+
+atf_test_case managed_config
+managed_config_head()
+{
+	atf_set "require.user" "root"
+	atf_set "require.progs" "openssl sha256 sqlite3 tar"
+	atf_set "descr" "Signed system updates preserve local configuration and record merge ancestors"
+}
+
+managed_config_body()
+{
+	src=$(atf_get_srcdir)
+	create="$src/../rescue/mport.create/mport.create"
+	mport="$src/../rescue/mport/mport"
+	[ -x "$create" ] && [ -x "$mport" ] || atf_skip "static mport tools were not built"
+
+	mkdir -p root/tmp root/etc root/var/db stage/etc
+	printf '%s\n' '@config(,,600) /etc/config' '@config /etc/obsolete' \
+	    '@config /etc/obsolete-unchanged' '@config /etc/empty' > plist
+	printf 'one\nanchor\nlocal\n' > stage/etc/config
+	printf 'old\n' > stage/etc/obsolete
+	printf 'old\n' > stage/etc/obsolete-unchanged
+	: > stage/etc/empty
+	atf_check -s exit:0 -e ignore openssl genpkey -algorithm RSA \
+	    -pkeyopt rsa_keygen_bits:2048 -out key.pem
+	atf_check -s exit:0 openssl pkey -in key.pem -pubout -out root/public.pem
+	build_revision 1
+	tar -xOf root/repo1/runtime.mport +CONTENTS.db > stub.db
+	atf_check -s exit:0 -o inline:'7\n' sqlite3 stub.db \
+	    "SELECT value FROM meta WHERE field='bundle_format_version'"
+
+	atf_check -s not-exit:0 -o ignore -e match:'system package' \
+	    "$mport" -c root add /repo1/runtime.mport
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade --bootstrap \
+	    /repo1/catalog /repo1/catalog.sig /public.pem
+	[ -f root/etc/empty ] && [ ! -s root/etc/empty ] || atf_fail "empty default was lost"
+
+	printf '%s\n' /etc/config > app.plist
+	atf_check -s exit:0 -o ignore "$create" -n test-app -v 1 -o "$PWD/root/app.mport" \
+	    -s "$PWD/stage" -p "$PWD/app.plist" -P / -O misc/test-app -t misc -c app
+	unlink stub.db
+	tar -xOf root/app.mport +CONTENTS.db > stub.db
+	atf_check -s exit:0 -o inline:'6\n' sqlite3 stub.db \
+	    "SELECT value FROM meta WHERE field='bundle_format_version'"
+	atf_check -s not-exit:0 -o ignore -e match:'owned by system package test-runtime' \
+	    "$mport" -f -c root add /app.mport
+
+	printf 'one\nanchor\nlocal edit\n' > root/etc/config
+	printf 'local data\n' > root/etc/obsolete
+	printf 'two\nanchor\nlocal\n' > stage/etc/config
+	printf '%s\n' '@config(,,600) /etc/config' '@config /etc/empty' > plist
+	build_revision 2
+	atf_check -s not-exit:0 -e match:'signature verification failed' \
+	    "$mport" -c root system-upgrade /repo2/catalog /repo1/catalog.sig /public.pem
+	mv root/repo2/runtime.mport root/repo2/runtime.saved
+	atf_check -s not-exit:0 -e match:'Missing or invalid system bundle' \
+	    "$mport" -c root system-upgrade /repo2/catalog /repo2/catalog.sig /public.pem
+	mv root/repo2/runtime.saved root/repo2/runtime.mport
+	cp root/repo2/runtime.mport root/repo2/runtime.saved
+	printf 'unverified data' >> root/repo2/runtime.mport
+	atf_check -s not-exit:0 -e match:'System bundle digest mismatch' \
+	    "$mport" -c root system-upgrade /repo2/catalog /repo2/catalog.sig /public.pem
+	mv root/repo2/runtime.saved root/repo2/runtime.mport
+	{
+		printf 'MPORT-SYSTEM-1 0.0 %s\n' "$(uname -m)"
+		printf '%s runtime.mport\n' "$(sha256 -q root/repo2/runtime.mport)"
+	} > root/repo2/wrong
+	atf_check -s exit:0 openssl dgst -sha256 -sign key.pem -out root/repo2/wrong.sig root/repo2/wrong
+	atf_check -s not-exit:0 -e match:'Wrong system catalog target' \
+	    "$mport" -c root system-upgrade /repo2/wrong /repo2/wrong.sig /public.pem
+	ln root/etc/config root/etc/hardlink
+	atf_check -s not-exit:0 -e match:'unexpected file type' \
+	    "$mport" -c root system-upgrade /repo2/catalog /repo2/catalog.sig /public.pem
+	unlink root/etc/hardlink
+	mv root/etc/config root/etc/saved-config
+	ln -s saved-config root/etc/config
+	atf_check -s not-exit:0 -e match:'Cannot inspect system path' \
+	    "$mport" -c root system-upgrade /repo2/catalog /repo2/catalog.sig /public.pem
+	mv -h root/etc/saved-config root/etc/config
+	atf_check -s exit:0 -o match:'merge local changes' "$mport" -c root system-upgrade -n \
+	    /repo2/catalog /repo2/catalog.sig /public.pem
+	atf_check -o inline:'one\nanchor\nlocal edit\n' cat root/etc/config
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade \
+	    /repo2/catalog /repo2/catalog.sig /public.pem
+	atf_check -o inline:'two\nanchor\nlocal edit\n' cat root/etc/config
+	atf_check -o inline:'local data\n' cat root/etc/obsolete
+	atf_check -o inline:'600\n' stat -f %Lp root/etc/config
+	[ ! -e root/etc/obsolete-unchanged ] || atf_fail "unmodified obsolete file remains"
+
+	printf 'three\nanchor\nlocal\n' > stage/etc/config
+	build_revision 3
+	printf 'another edit\nanchor\nlocal edit\n' > root/etc/config
+	atf_check -s not-exit:0 -o ignore -e match:'unresolved configuration' \
+	    "$mport" -c root system-upgrade /repo3/catalog /repo3/catalog.sig /public.pem
+	atf_check -o inline:'another edit\nanchor\nlocal edit\n' cat root/etc/config
+	atf_check -o inline:'three\nanchor\nlocal\n' cat root/etc/config.mportnew
+	atf_check -s not-exit:0 -e match:'Resolve pending configuration' \
+	    "$mport" -c root system-upgrade /repo3/catalog /repo3/catalog.sig /public.pem
+	printf 'three\nanchor\nlocal edit\n' > root/etc/config
+	atf_check -s exit:0 "$mport" -c root system-upgrade --resolve /etc/config
+	atf_check -s exit:0 -o match:'validated' "$mport" -c root system-upgrade \
+	    /repo3/catalog /repo3/catalog.sig /public.pem
+
+	printf 'four\nanchor\nlocal\n' > stage/etc/config
+	build_revision 4
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade \
+	    /repo4/catalog /repo4/catalog.sig /public.pem
+	atf_check -o inline:'four\nanchor\nlocal edit\n' cat root/etc/config
+	atf_check -s exit:0 -o match:'Locally modified configuration' "$mport" -c root verify test-runtime
+}
+
+atf_test_case system_links_and_flags cleanup
+system_links_and_flags_head()
+{
+	atf_set "require.user" "root"
+	atf_set "require.progs" "openssl sha256 chflags stat"
+	atf_set "descr" "System updates preserve hardlinks, symlinks and immutable flags"
+}
+
+system_links_and_flags_body()
+{
+	src=$(atf_get_srcdir)
+	create="$src/../rescue/mport.create/mport.create"
+	mport="$src/../rescue/mport/mport"
+	[ -x "$create" ] && [ -x "$mport" ] || atf_skip "static mport tools were not built"
+
+	mkdir -p root/tmp root/var/db stage/rescue stage/lib
+	printf '%s\n' /rescue/base /rescue/alias /lib/immutable /lib/relative > plist
+	printf 'old rescue\n' > stage/rescue/base
+	ln stage/rescue/base stage/rescue/alias
+	printf 'old library\n' > stage/lib/immutable
+	atf_check -s exit:0 chflags schg stage/lib/immutable
+	ln -s ../rescue/base stage/lib/relative
+	atf_check -s exit:0 -e ignore openssl genpkey -algorithm RSA \
+	    -pkeyopt rsa_keygen_bits:2048 -out key.pem
+	atf_check -s exit:0 openssl pkey -in key.pem -pubout -out root/public.pem
+
+	build_revision 1
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade --bootstrap \
+	    /repo1/catalog /repo1/catalog.sig /public.pem
+	[ root/rescue/base -ef root/rescue/alias ] || atf_fail "hardlink lost on bootstrap"
+	atf_check -o inline:'../rescue/base\n' readlink root/lib/relative
+	atf_check -o match:'schg' stat -f %Sf root/lib/immutable
+
+	printf 'new rescue\n' > stage/rescue/base
+	atf_check -s exit:0 chflags noschg stage/lib/immutable
+	printf 'new library\n' > stage/lib/immutable
+	atf_check -s exit:0 chflags schg stage/lib/immutable
+	unlink stage/lib/relative
+	ln -s /rescue/alias stage/lib/relative
+	build_revision 2
+	ln root/rescue/base root/unmanaged
+	atf_check -s not-exit:0 -o ignore -e match:'incomplete hardlink group' \
+	    "$mport" -c root system-upgrade /repo2/catalog /repo2/catalog.sig /public.pem
+	atf_check -o inline:'old rescue\n' cat root/rescue/base
+	unlink root/unmanaged
+
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade \
+	    /repo2/catalog /repo2/catalog.sig /public.pem
+	[ root/rescue/base -ef root/rescue/alias ] || atf_fail "hardlink lost on upgrade"
+	atf_check -o inline:'new rescue\n' cat root/rescue/alias
+	atf_check -o inline:'new library\n' cat root/lib/immutable
+	atf_check -o match:'schg' stat -f %Sf root/lib/immutable
+	atf_check -o inline:'/rescue/alias\n' readlink root/lib/relative
+	atf_check -s exit:0 -o match:'Keep test-runtime-2' "$mport" -c root system-upgrade -n \
+	    /repo2/catalog /repo2/catalog.sig /public.pem
+}
+
+system_links_and_flags_cleanup()
+{
+	for file in stage/lib/immutable root/lib/immutable; do
+		if [ -f "$file" ]; then
+			chflags noschg "$file"
+		fi
+	done
+}
+
+atf_test_case staged_catalog cleanup
+staged_catalog_head()
+{
+	atf_set "require.user" "root"
+	atf_set "require.progs" "openssl sha256 tar chflags"
+	atf_set "descr" "Release producer uses METALOG tags, ownership, modes and flags"
+}
+
+staged_catalog_body()
+{
+	src=$(atf_get_srcdir)
+	create="$src/../rescue/mport.create/mport.create"
+	mport="$src/../rescue/mport/mport"
+	producer="$src/../release/create-system-repo.sh"
+	[ -x "$create" ] && [ -x "$mport" ] && [ -x "$producer" ] ||
+	    atf_skip "release tools were not built"
+
+	mkdir -p root/tmp root/var/db world/etc world/lib world/var/db world/var/empty \
+	    world/usr/share/man/man1
+	printf 'test default\n' > world/etc/example
+	ln world/etc/example world/etc/example-alias
+	printf 'private state\n' > world/etc/passwd
+	printf 'test library\n' > world/lib/example
+	printf 'test data\n' > world/var/db/example
+	printf 'final manual\n' > world/usr/share/man/man1/example.1
+	cat > world/METALOG <<'META'
+#mtree 2.0
+. type=dir uname=root gname=wheel mode=0755
+./etc type=dir uname=root gname=wheel mode=0755
+./lib type=dir uname=root gname=wheel mode=0755
+./var type=dir uname=root gname=wheel mode=0755
+./var/db type=dir uname=root gname=wheel mode=0755
+./var/db type=dir uname=root gname=wheel mode=0750 tags=package=clibs
+./var/db type=dir uname=root gname=wheel mode=0755 tags=package=clibs
+./var/db/ type=dir uname=root gname=wheel mode=0755 tags=package=runtime
+./var/empty type=dir uname=root gname=wheel mode=0555 flags=schg tags=package=clibs
+./var/empty type=dir uname=root gname=wheel mode=0555 flags=schg tags=package=runtime
+./var/empty type=dir uname=root gname=wheel mode=0700 tags=package=unselected
+./var/empty type=dir uname=root gname=wheel mode=0750
+./etc/example type=file uname=root gname=wheel mode=0600 tags=package=runtime,config
+./etc/example-alias type=file uname=root gname=wheel mode=0600 tags=package=runtime
+./etc/passwd type=file uname=root gname=wheel mode=0644 tags=package=runtime
+./lib/example type=file uname=root gname=wheel mode=0444 flags=schg tags=package=clibs
+./var/db//example type=file uname=root gname=wheel mode=0644 tags=package=runtime
+./usr type=dir uname=root gname=wheel mode=0755
+./usr/share type=dir uname=root gname=wheel mode=0755
+./usr/share/man type=dir uname=root gname=wheel mode=0755
+./usr/share/man/man1 type=dir uname=root gname=wheel mode=0755
+./usr/share/man//man1/example.1 type=file uname=root gname=wheel mode=0444 tags=package=clibs
+./usr/share/man/man1/example.1 uname=root gname=wheel mode=0444 tags=package=runtime type=file
+META
+	printf '%s\n' clibs 'runtime clibs' > profile
+	atf_check -s exit:0 -e ignore openssl genpkey -algorithm RSA \
+	    -pkeyopt rsa_keygen_bits:2048 -out key.pem
+	atf_check -s exit:0 openssl pkey -in key.pem -pubout -out root/public.pem
+	atf_check -s exit:0 -o ignore env MPORT_CREATE="$create" ABI_FILE=/usr/bin/uname \
+	    "$producer" "$PWD/world" - profile "$(uname -r)" "$(uname -m)" 4.2.1 key.pem root/repo
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade --bootstrap \
+	    /repo/catalog /repo/catalog.sig /public.pem
+	atf_check -o inline:'600\n' stat -f %Lp root/etc/example
+	atf_check -o inline:'test data\n' cat root/var/db/example
+	atf_check -o inline:'final manual\n' cat root/usr/share/man/man1/example.1
+	[ world/etc/example -ef world/etc/example-alias ] || atf_fail "stage hardlink changed"
+	[ ! root/etc/example -ef root/etc/example-alias ] || atf_fail "config hardlink retained"
+	atf_check -o match:'schg' stat -f %Sf root/lib/example
+	atf_check -o match:'schg' stat -f %Sf root/var/empty
+	atf_check -o inline:'555\n' stat -f %Lp root/var/empty
+	[ ! -e root/etc/passwd ] || atf_fail "generated account database was packaged"
+	atf_check -o not-match:'schg' stat -f %Sf world/lib/example
+	atf_check -o not-match:'schg' stat -f %Sf world/var/empty
+
+	atf_check -s exit:0 -o ignore env MPORT_CREATE="$create" ABI_FILE=/usr/bin/uname \
+	    "$producer" "$PWD/world" - profile "$(uname -r)" "$(uname -m)" 4.2.2 key.pem root/repo2
+	atf_check -s exit:0 -o ignore "$mport" -c root system-upgrade \
+	    /repo2/catalog /repo2/catalog.sig /public.pem
+	atf_check -o match:'schg' stat -f %Sf root/var/empty
+
+	mkdir -p blocked/tmp blocked/var/db blocked/var/empty
+	cp root/public.pem blocked/public.pem
+	cp -R root/repo blocked/repo
+	printf 'unexpected file\n' > blocked/var/empty/local
+	atf_check -s not-exit:0 -o ignore -e match:'/var/empty contains unexpected files' \
+	    "$mport" -c blocked system-upgrade --bootstrap /repo/catalog /repo/catalog.sig /public.pem
+	atf_check -o inline:'unexpected file\n' cat blocked/var/empty/local
+	atf_check -o not-match:'schg' stat -f %Sf blocked/var/empty
+}
+
+staged_catalog_cleanup()
+{
+	if [ -f root/lib/example ]; then
+		chflags noschg root/lib/example
+	fi
+	if [ -f blocked/lib/example ]; then
+		chflags noschg blocked/lib/example
+	fi
+	if [ -d root/var/empty ]; then
+		chflags noschg root/var/empty
+	fi
+}
+
+atf_init_test_cases()
+{
+	atf_add_test_case managed_config
+	atf_add_test_case system_links_and_flags
+	atf_add_test_case staged_catalog
+}

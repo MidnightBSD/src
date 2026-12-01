@@ -527,8 +527,9 @@ list_for_code(mportInstance *mport, mportPackageMeta *pack, char code, query_lis
 		break;
 	case 'F':
 		if (mport_db_prepare(mport->db, &stmt,
-			"SELECT data FROM assets WHERE pkg=%Q AND type IN (%d,%d,%d,%d) ORDER BY data",
-			pack->name, ASSET_FILE, ASSET_SAMPLE, ASSET_SHELL, ASSET_INFO) != MPORT_OK)
+			"SELECT data FROM assets WHERE pkg=%Q AND type IN (%d,%d,%d,%d,%d) ORDER BY data",
+			pack->name, ASSET_FILE, ASSET_SAMPLE, ASSET_SHELL, ASSET_INFO,
+			ASSET_CONFIG) != MPORT_OK)
 			RETURN_CURRENT_ERROR;
 		break;
 	case 'D':

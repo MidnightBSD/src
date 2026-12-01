@@ -219,6 +219,11 @@ mport_bundle_read_extract_metafiles(mportBundleRead *bundle, char **dirnamep)
 		file = archive_entry_pathname(entry);
 
 		if (*file == '+') {
+			if (bundle->system &&
+			    (strcmp(file, MPORT_STUB_DB_FILE) != 0 ||
+				archive_entry_filetype(entry) != AE_IFREG ||
+				archive_entry_hardlink(entry) != NULL))
+				RETURN_ERROR(MPORT_ERR_FATAL, "Unexpected system bundle metadata");
 			(void)snprintf(filepath, FILENAME_MAX, "%s/%s", tmpdir, file);
 			archive_entry_set_pathname(entry, filepath);
 
@@ -290,9 +295,12 @@ mport_bundle_read_next_entry(mportBundleRead *bundle, struct archive_entry **ent
 int
 mport_bundle_read_extract_next_file(mportBundleRead *bundle, struct archive_entry *entry)
 {
-	if (archive_read_extract(bundle->archive, entry,
-		ARCHIVE_EXTRACT_OWNER | ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
-		    ARCHIVE_EXTRACT_ACL | ARCHIVE_EXTRACT_FFLAGS) != ARCHIVE_OK) {
+	int flags = ARCHIVE_EXTRACT_OWNER | ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_TIME |
+	    ARCHIVE_EXTRACT_ACL | ARCHIVE_EXTRACT_FFLAGS;
+	if (bundle->system)
+		flags |= ARCHIVE_EXTRACT_SECURE_SYMLINKS | ARCHIVE_EXTRACT_SECURE_NODOTDOT |
+		    ARCHIVE_EXTRACT_SAFE_WRITES | ARCHIVE_EXTRACT_CLEAR_NOCHANGE_FFLAGS;
+	if (archive_read_extract(bundle->archive, entry, flags) != ARCHIVE_OK) {
 		RETURN_ERRORX(MPORT_ERR_FATAL, "%s: %s", archive_error_string(bundle->archive),
 		    entry != NULL ? archive_entry_pathname(entry) : "unknown file");
 	}
@@ -335,10 +343,10 @@ mport_bundle_read_prep_for_install(mportInstance *mport, mportBundleRead *bundle
 		bundle_version = sqlite3_column_int(stmt, 0);
 		sqlite3_finalize(stmt);
 
-		if (bundle_version > MPORT_BUNDLE_VERSION) {
+		if (bundle_version > MPORT_BUNDLE_CONFIG_VERSION) {
 			RETURN_ERRORX(MPORT_ERR_FATAL,
 			    "%s: bundle is version %i; this version of mport only supports up to version %i",
-			    bundle->filename, bundle_version, MPORT_BUNDLE_VERSION);
+			    bundle->filename, bundle_version, MPORT_BUNDLE_CONFIG_VERSION);
 		}
 		break;
 	case SQLITE_DONE:

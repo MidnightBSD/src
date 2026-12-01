@@ -29,7 +29,10 @@
 #include <sys/cdefs.h>
 
 #include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/sysctl.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -44,6 +47,7 @@
 #include <libutil.h>
 
 static void usage(void);
+static int system_upgrade_command(mportInstance *, int, char *const *);
 
 /*
  * Every subcommand parses its own options with getopt(3) over the argument
@@ -269,6 +273,7 @@ main(int argc, char *argv[])
 	const char *outputPath = NULL;
 	int version = 0;
 	int noIndex = 0;
+	int registry_lock = -1;
 	bool quiet = false;
 	bool verbose = false;
 	bool force = false;
@@ -337,8 +342,32 @@ main(int argc, char *argv[])
 	argc -= optind;
 	argv += optind;
 
+	bool system_command = argc > 0 && strcmp(argv[0], "system-upgrade") == 0;
+	if (system_command) {
+		int jailed = 0;
+		size_t len = sizeof(jailed);
+		if (geteuid() != 0)
+			errx(EXIT_FAILURE, "system-upgrade requires root");
+		if (chroot_path == NULL &&
+		    (sysctlbyname("security.jail.jailed", &jailed, &len, NULL, 0) == -1 || !jailed))
+			errx(EXIT_FAILURE,
+			    "system-upgrade requires a jail or -c with an inactive target root");
+		noIndex = 1;
+	}
+
 	if (chroot_path != NULL) {
-		if (chroot(chroot_path) == -1) {
+		if (system_command) {
+			struct stat current, target;
+			int fd = open(chroot_path, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+			if (fd == -1 || fstat(fd, &target) == -1 || stat("/", &current) == -1)
+				err(EXIT_FAILURE, "open system update target");
+			if (current.st_dev == target.st_dev && current.st_ino == target.st_ino)
+				errx(EXIT_FAILURE,
+				    "system-upgrade requires an inactive target root");
+			if (fchdir(fd) == -1 || chroot(".") == -1)
+				err(EXIT_FAILURE, "chroot failed");
+			close(fd);
+		} else if (chroot(chroot_path) == -1) {
 			err(EXIT_FAILURE, "chroot failed");
 		}
 		if (chdir("/") == -1) {
@@ -377,10 +406,14 @@ main(int argc, char *argv[])
 		"upgrade", "autoremove", "deleteall", "clean", "index", "import", "lock",
 		"unlock" };
 	for (size_t w = 0; w < sizeof(write_commands) / sizeof(write_commands[0]); w++) {
-		if (!strcmp(cmd, write_commands[w]) && mport_require_writable(mport) != MPORT_OK) {
-			mport_instance_free(mport);
+		if (strcmp(cmd, write_commands[w]) != 0)
+			continue;
+		if (mport_require_writable(mport) != MPORT_OK)
 			errx(1, "%s", mport_err_string());
-		}
+		registry_lock = open(MPORT_INST_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (registry_lock == -1 || flock(registry_lock, LOCK_SH | LOCK_NB) == -1)
+			errx(1, "Cannot lock package registry");
+		break;
 	}
 
 	if (!strcmp(cmd, "add")) {
@@ -536,6 +569,10 @@ main(int argc, char *argv[])
 	} else if (!strcmp(cmd, "upgrade")) {
 		loadIndex(mport);
 		resultCode = mport_upgrade(mport);
+	} else if (system_command) {
+		resultCode = system_upgrade_command(mport, argc, argv);
+		if (resultCode != MPORT_OK)
+			warnx("%s", mport_err_string());
 	} else if (!strcmp(cmd, "annotate")) {
 		loadIndex(mport);
 
@@ -1042,14 +1079,63 @@ main(int argc, char *argv[])
 	}
 
 	/* per-transaction triggers for everything this run installed or removed */
-	if (mport_triggers_execute(mport) != MPORT_OK) {
+	if (!system_command && mport_triggers_execute(mport) != MPORT_OK) {
 		warnx("%s", mport_err_string());
 		if (resultCode == MPORT_OK)
 			resultCode = mport_err_code();
 	}
 
 	mport_instance_free(mport);
+	if (registry_lock != -1)
+		close(registry_lock);
 	exit(resultCode);
+}
+
+static int
+system_upgrade_command(mportInstance *mport, int argc, char *const *argv)
+{
+	static const struct option options[] = { { "bootstrap", no_argument, NULL, 'B' },
+		{ "dry-run", no_argument, NULL, 'n' }, { "resolve", required_argument, NULL, 'r' },
+		{ NULL, 0, NULL, 0 } };
+	const char *resolve = NULL;
+	bool dry_run = false, bootstrap = false;
+	int opt;
+
+	reset_getopt();
+	while ((opt = getopt_long(argc, argv, "+n", options, NULL)) != -1) {
+		switch (opt) {
+		case 'n':
+			dry_run = true;
+			break;
+		case 'B':
+			bootstrap = true;
+			break;
+		case 'r':
+			resolve = optarg;
+			break;
+		default:
+			RETURN_ERROR(MPORT_ERR_FATAL, "Invalid system-upgrade option");
+		}
+	}
+	if (resolve != NULL && argc == optind && !dry_run && !bootstrap) {
+		if (mport_require_writable(mport) != MPORT_OK)
+			RETURN_CURRENT_ERROR;
+		int fd = open(MPORT_INST_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (fd == -1)
+			RETURN_ERROR(MPORT_ERR_FATAL, "Cannot open package registry");
+		int ret = flock(fd, LOCK_EX | LOCK_NB) == 0 ?
+		    mport_config_resolve(mport, resolve) :
+		    SET_ERROR(MPORT_ERR_FATAL, "Cannot lock package registry");
+		close(fd);
+		return ret;
+	}
+	if (resolve != NULL || argc - optind != 3)
+		RETURN_ERROR(MPORT_ERR_FATAL,
+		    "Usage: system-upgrade [-n] [--bootstrap] catalog signature key");
+	if (!dry_run && mport_require_writable(mport) != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+	return mport_system_upgrade(
+	    mport, argv[optind], argv[optind + 1], argv[optind + 2], dry_run, bootstrap);
 }
 
 static void
@@ -1087,6 +1173,8 @@ usage(void)
 	    "    delete <package>            Remove installed package\n"
 	    "    update [package]            Update installed package(s)\n"
 	    "    upgrade                     Upgrade all outdated packages\n"
+	    "    system-upgrade [-n] [--bootstrap] catalog signature key\n"
+	    "    system-upgrade --resolve path\n"
 	    "    autoremove                  Remove automatically installed packages\n"
 	    "    clean                       Clean package cache\n"
 	    "    verify [-d] [-r] [package]       Verify installed packages\n"
