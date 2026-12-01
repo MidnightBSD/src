@@ -156,6 +156,9 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 	struct dup_file_set dup_files;
 	ssize_t dup_idx;
 
+	if (mport_check_mutation_type(mport, pack) != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+
 	if (force == 0) {
 		if (check_for_upwards_depends(mport, pack) != MPORT_OK)
 			RETURN_CURRENT_ERROR;
@@ -196,19 +199,13 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 	    MPORT_OK)
 		RETURN_CURRENT_ERROR;
 
-	if (run_unexec(mport, pack, ASSET_PREUNEXEC) != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (run_unldconfig(mport, pack) != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (mport_lua_script_run(mport, pack, MPORT_LUA_PRE_DEINSTALL) != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (run_pkg_deinstall(mport, pack, "DEINSTALL") != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (mport_triggers_execute_perpackage(mport, pack, MPORT_LUA_PRE_DEINSTALL) != MPORT_OK)
+	if (!mport->systemTransaction &&
+	    (run_unexec(mport, pack, ASSET_PREUNEXEC) != MPORT_OK ||
+		run_unldconfig(mport, pack) != MPORT_OK ||
+		mport_lua_script_run(mport, pack, MPORT_LUA_PRE_DEINSTALL) != MPORT_OK ||
+		run_pkg_deinstall(mport, pack, "DEINSTALL") != MPORT_OK ||
+		mport_triggers_execute_perpackage(mport, pack, MPORT_LUA_PRE_DEINSTALL) !=
+		    MPORT_OK))
 		RETURN_CURRENT_ERROR;
 
 	if (mport_db_prepare(mport->db, &stmt,
@@ -256,6 +253,33 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 		type = (mportAssetListEntryType)sqlite3_column_int(stmt, 0);
 		data = sqlite3_column_text(stmt, 1);
 		checksum = sqlite3_column_text(stmt, 2);
+
+		if (mport->systemTransaction &&
+		    (type == ASSET_DIR || type == ASSET_DIRRM || type == ASSET_DIRRMTRY ||
+			type == ASSET_DIR_OWNER_MODE || type == ASSET_AUTODIR))
+			continue;
+		if (mport->systemTransaction && data != NULL &&
+		    (type == ASSET_CONFIG || type == ASSET_FILE || type == ASSET_FILE_OWNER_MODE)) {
+			int retain = 0;
+			if (pack->action == MPORT_ACTION_UPDATE &&
+			    mport_db_count(mport->db, &retain,
+				"SELECT COUNT(*) FROM temp.system_paths WHERE pkg=%Q AND path=%Q",
+				pack->name, data) != MPORT_OK) {
+				sqlite3_finalize(stmt);
+				free_shared_dir_set(&shared_dirs);
+				free_dup_file_set(&dup_files);
+				RETURN_CURRENT_ERROR;
+			}
+			if (type == ASSET_CONFIG &&
+			    mport_config_cleanup(mport, data, retain != 0) != MPORT_OK) {
+				sqlite3_finalize(stmt);
+				free_shared_dir_set(&shared_dirs);
+				free_dup_file_set(&dup_files);
+				RETURN_CURRENT_ERROR;
+			}
+			if (retain != 0 || type == ASSET_CONFIG)
+				continue;
+		}
 
 		char file[FILENAME_MAX];
 		/* XXX TMP */
@@ -473,20 +497,13 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 	free_shared_dir_set(&shared_dirs);
 	free_dup_file_set(&dup_files);
 
-	if (run_unexec(mport, pack, ASSET_POSTUNEXEC) != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (run_special_unexec(mport, pack) != MPORT_OK) {
-		RETURN_CURRENT_ERROR;
-	}
-
-	if (mport_lua_script_run(mport, pack, MPORT_LUA_POST_DEINSTALL) != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (run_pkg_deinstall(mport, pack, "POST-DEINSTALL") != MPORT_OK)
-		RETURN_CURRENT_ERROR;
-
-	if (mport_triggers_execute_perpackage(mport, pack, MPORT_LUA_POST_DEINSTALL) != MPORT_OK)
+	if (!mport->systemTransaction &&
+	    (run_unexec(mport, pack, ASSET_POSTUNEXEC) != MPORT_OK ||
+		run_special_unexec(mport, pack) != MPORT_OK ||
+		mport_lua_script_run(mport, pack, MPORT_LUA_POST_DEINSTALL) != MPORT_OK ||
+		run_pkg_deinstall(mport, pack, "POST-DEINSTALL") != MPORT_OK ||
+		mport_triggers_execute_perpackage(mport, pack, MPORT_LUA_POST_DEINSTALL) !=
+		    MPORT_OK))
 		RETURN_CURRENT_ERROR;
 
 	/* The message is read from the infra directory, so show it before that

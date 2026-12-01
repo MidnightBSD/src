@@ -97,6 +97,14 @@ mport_verify_package(mportInstance *mport, mportPackageMeta *pack)
 		}
 
 		switch (type) {
+		case ASSET_CONFIG:
+			if (data == NULL)
+				SET_ERROR(MPORT_ERR_FATAL, "Missing managed configuration path");
+			if (data == NULL || mport_config_verify(mport, data) != MPORT_OK) {
+				sqlite3_finalize(stmt);
+				RETURN_CURRENT_ERROR;
+			}
+			break;
 		case ASSET_FILE_OWNER_MODE:
 			/* FALLS THROUGH */
 		case ASSET_FILE:

@@ -124,7 +124,7 @@ For review, debugging, or analysis outputs, use: findings with references, concl
 
 ## Project Overview
 
-**mport** is the MidnightBSD package manager, written in C for MidnightBSD 3.0+. It handles package installation, upgrades, deletion, verification, auditing, and dependency resolution. Current version: 2.8.4, DB master schema v16, bundle schema v6.
+**mport** is the MidnightBSD package manager, written in C for MidnightBSD 3.0+. It handles package installation, upgrades, deletion, verification, auditing, and dependency resolution. Current version: 2.8.8, DB master schema v16, bundle schema v6.
 
 ## Build Commands
 

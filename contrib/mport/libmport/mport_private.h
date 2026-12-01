@@ -54,10 +54,11 @@ struct ohash { };
 
 #define MPORT_PUBLIC_API
 
-#define MPORT_MASTER_VERSION 16
+#define MPORT_MASTER_VERSION 17
 #define MPORT_BUNDLE_VERSION 6
 #define MPORT_BUNDLE_VERSION_STR "6"
-#define MPORT_VERSION "2.8.8"
+#define MPORT_BUNDLE_CONFIG_VERSION 7
+#define MPORT_VERSION "2.8.9"
 
 #define MPORT_SETTING_MIRROR_REGION "mirror_region"
 #define MPORT_SETTING_TARGET_OS "target_os"
@@ -75,11 +76,28 @@ struct ohash { };
 #define MPORT_PRECHECK_DEPRECATED 64
 #define MPORT_PRECHECK_FILE_CONFLICTS 128
 #define MPORT_PRECHECK_BUNDLE_OS 256
+#define MPORT_PRECHECK_PROTECTED_FILES 512
 int mport_check_preconditions(mportInstance *, mportPackageMeta *, long);
+int mport_check_mutation_type(
+    /*@notnull@*/ mportInstance *, /*@notnull@*/ const mportPackageMeta *);
+
+/* Managed configuration */
+#define MPORT_CONFIG_MAX 1048576
+int mport_config_merge(const char *, size_t, const char *, size_t, const char *, size_t,
+    /*@out@*/ char **, /*@out@*/ size_t *);
+void mport_system_link_digest(/*@notnull@*/ const char *, /*@out@*/ char *);
+int mport_config_path(/*@notnull@*/ const char *, /*@notnull@*/ const char *,
+    /*@out@*/ char *, size_t);
+int mport_config_cleanup(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *, bool);
+int mport_config_verify(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *);
+int mport_config_resolve(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *);
+int mport_system_upgrade(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *,
+    /*@notnull@*/ const char *, /*@notnull@*/ const char *, bool, bool);
 
 /* schema */
 int mport_generate_master_schema(sqlite3 *);
 int mport_generate_stub_schema(mportInstance *, sqlite3 *);
+int mport_bundle_set_format(/*@notnull@*/ sqlite3 *);
 int mport_upgrade_master_schema(sqlite3 *, int);
 
 /* instance */
@@ -185,8 +203,13 @@ typedef struct {
 	char *tmpdir;
 	struct archive_entry *firstreal;
 	short stub_attached;
+	bool system; /* secure payload extraction for system transactions */
 	int archive_fd; /* close-on-exec duplicate handed to libarchive; -1 if none */
 } mportBundleRead;
+
+int mport_config_install(/*@notnull@*/ mportInstance *, /*@notnull@*/ mportBundleRead *,
+    /*@notnull@*/ struct archive_entry *, /*@notnull@*/ const char *, /*@notnull@*/ const char *,
+    /*@notnull@*/ const mportAssetListEntry *, bool);
 
 mportBundleWrite *mport_bundle_write_new(void);
 int mport_bundle_write_init(mportBundleWrite *, const char *);

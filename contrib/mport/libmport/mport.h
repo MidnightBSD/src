@@ -99,6 +99,7 @@ typedef struct {
 	mport_select_cb select_cb;
 	struct _mportTriggerState *triggers; /* directories touched and cleanups queued this run */
 	bool readOnly; /* registry opened read-only: queries work, changes are refused */
+	bool systemTransaction; /* verified system update in an isolated target */
 } mportInstance;
 
 /*@null@*/ mportInstance *mport_instance_new(void);
@@ -174,7 +175,8 @@ enum _AssetListEntryType {
 	ASSET_DESKTOP_FILE_UTILS,
 	ASSET_INFO,
 	ASSET_TOUCH,
-	ASSET_AUTODIR
+	ASSET_AUTODIR,
+	ASSET_CONFIG
 };
 
 typedef enum _AssetListEntryType mportAssetListEntryType;

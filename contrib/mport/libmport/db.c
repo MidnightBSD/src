@@ -46,6 +46,7 @@ static int mport_upgrade_master_schema_11to12(sqlite3 *);
 static int mport_upgrade_master_schema_12to13(sqlite3 *);
 static int mport_upgrade_master_schema_13to14(sqlite3 *);
 static int mport_upgrade_master_schema_15to16(sqlite3 *);
+static int create_config_schema(sqlite3 *);
 
 static int insert_meta_values(sqlite3 *db, char *key, char *value);
 
@@ -329,6 +330,16 @@ mport_generate_stub_schema(mportInstance *mport, sqlite3 *db)
 	return (MPORT_OK);
 }
 
+int
+mport_bundle_set_format(/*@notnull@*/ sqlite3 *db)
+{
+
+	return mport_db_do(db,
+	    "UPDATE meta SET value=%d WHERE field='bundle_format_version' "
+	    "AND EXISTS (SELECT 1 FROM assets WHERE type=%d)",
+	    MPORT_BUNDLE_CONFIG_VERSION, ASSET_CONFIG);
+}
+
 /* Run one upgrade step; the caller owns the surrounding transaction. */
 #define UPGRADE_STEP(fn)                      \
 	do {                                  \
@@ -353,6 +364,9 @@ run_master_schema_upgrades(sqlite3 *db, int databaseVersion)
 		UPGRADE_STEP(mport_upgrade_master_schema_11to12);
 		UPGRADE_STEP(mport_upgrade_master_schema_12to13);
 		UPGRADE_STEP(mport_upgrade_master_schema_13to14);
+		UPGRADE_STEP(mport_upgrade_master_schema_14to15);
+		UPGRADE_STEP(mport_upgrade_master_schema_15to16);
+		UPGRADE_STEP(create_config_schema);
 		break;
 	case 2:
 		UPGRADE_STEP(mport_upgrade_master_schema_2to3);
@@ -394,6 +408,9 @@ run_master_schema_upgrades(sqlite3 *db, int databaseVersion)
 		/* falls through */
 	case 15:
 		UPGRADE_STEP(mport_upgrade_master_schema_15to16);
+		/* falls through */
+	case 16:
+		UPGRADE_STEP(create_config_schema);
 		break;
 	default:
 		RETURN_ERROR(MPORT_ERR_FATAL, "Invalid master database version");
@@ -594,6 +611,16 @@ mport_upgrade_master_schema_15to16(sqlite3 *db)
 	return (MPORT_OK);
 }
 
+static int
+create_config_schema(/*@notnull@*/ sqlite3 *db)
+{
+	RUN_SQL(db,
+	    "CREATE TABLE IF NOT EXISTS config_files (path TEXT PRIMARY KEY NOT NULL, "
+	    "pkg TEXT NOT NULL, pristine BLOB NOT NULL, ancestor BLOB, candidate TEXT)");
+	RUN_SQL(db, "CREATE INDEX IF NOT EXISTS config_files_pkg ON config_files(pkg)");
+	return MPORT_OK;
+}
+
 int
 mport_generate_master_schema(sqlite3 *db)
 {
@@ -651,7 +678,7 @@ mport_generate_master_schema(sqlite3 *db)
 	RUN_SQL(db, "CREATE INDEX IF NOT EXISTS shlibs_required_pkg ON shlibs_required (pkg)");
 	RUN_SQL(db, "CREATE INDEX IF NOT EXISTS shlibs_required_name ON shlibs_required (name)");
 
-	mport_set_database_version(db);
-
-	return (MPORT_OK);
+	if (create_config_schema(db) != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+	return mport_set_database_version(db);
 }
