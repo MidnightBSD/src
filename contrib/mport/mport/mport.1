@@ -192,6 +192,16 @@
 .Cm upgrade
 .Pp
 .Nm
+.Cm system-upgrade
+.Op Fl n
+.Op Fl -bootstrap
+.Ar catalog signature public-key
+.Pp
+.Nm
+.Cm system-upgrade
+.Fl -resolve Ar path
+.Pp
+.Nm
 .Cm verify
 .Op Fl d
 .Op Fl r
@@ -652,6 +662,36 @@ ordered after that package whether or not the port declared the dependency.
 A package from an older release for which the repository has no package is
 reported and left in place.
 The remaining packages are then upgraded in dependency order.
+.It Cm system-upgrade
+Validate and apply a signed set of same-release system packages.
+Use this command inside a jail or with
+.Fl c
+and an inactive target root.
+All paths are relative to that target's root.
+The public key is a trusted PEM file and the detached signature uses SHA-256.
+The catalog starts with
+.Li MPORT-SYSTEM-1
+followed by the release and architecture, separated by spaces.
+Each remaining line contains a lowercase SHA-256 digest and a bundle filename
+separated by a space.
+Place the bundles alongside the catalog in dependency order.
+Use
+.Fl n
+to preview a plan, or
+.Fl -bootstrap
+to install the initial set into a target with an empty system registry.
+.Pp
+Managed configuration uses the previous package default to merge local edits.
+Conflicts leave the live file in place and save the new default with a
+.Pa .mportnew
+suffix.
+Review and edit the live file, run
+.Cm system-upgrade Fl -resolve Ar path ,
+and rerun the signed update to complete validation.
+Restore or discard the inactive root after an interrupted apply.
+For a boot environment, use
+.Xr bectl 8
+to mount the candidate before applying and to activate it after successful validation.
 .It Cm verify Oo Fl d Oc Oo Fl r Oc Op Ar package ...
 Verify that installed package files have not been deleted or modified.
 If package names are provided, verify only those packages.
