@@ -53,6 +53,15 @@
 #define	__PMC_EV_ALIAS_TSC()			\
 __PMC_EV_ALIAS("cycles",	TSC_TSC)
 
+/* RAPL energy counters. */
+#define	__PMC_EV_RAPL()				\
+	__PMC_EV(RAPL, ENERGY_PKG)		\
+	__PMC_EV(RAPL, ENERGY_CORES)		\
+	__PMC_EV(RAPL, ENERGY_DRAM)
+
+#define	PMC_EV_RAPL_FIRST	PMC_EV_RAPL_ENERGY_PKG
+#define	PMC_EV_RAPL_LAST	PMC_EV_RAPL_ENERGY_DRAM
+
 /*
  * Software events are dynamically defined.
  */
@@ -1837,6 +1846,7 @@ __PMC_EV_ALIAS("unhalted-reference-cycles", IAF_CPU_CLK_UNHALTED_REF)
  * 0x13300	0x00FF		Freescale e500 events
  * 0x14000	0x0100		ARMv7 events
  * 0x14100	0x0100		ARMv8 events
+ * 0x14700	0x0100		AMD/Intel RAPL energy events
  * 0x20000	0x1000		Software events
  */
 #define	__PMC_EVENTS()					\
@@ -1867,7 +1877,9 @@ __PMC_EV_ALIAS("unhalted-reference-cycles", IAF_CPU_CLK_UNHALTED_REF)
 	__PMC_EV_BLOCK(ARMV7,		0x14000)	\
 	__PMC_EV_ARMV7()				\
 	__PMC_EV_BLOCK(ARMV8,		0x14100)	\
-	__PMC_EV_ARMV8()
+	__PMC_EV_ARMV8()				\
+	__PMC_EV_BLOCK(RAPL,		0x14700)	\
+	__PMC_EV_RAPL()
 
 #define	PMC_EVENT_FIRST	PMC_EV_TSC_TSC
 #define	PMC_EVENT_LAST	PMC_EV_SOFT_LAST

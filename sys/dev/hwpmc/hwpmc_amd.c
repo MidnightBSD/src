@@ -1101,9 +1101,10 @@ pmc_amd_initialize(void)
 
 	/*
 	 * These processors have two classes of PMCs: the TSC and
-	 * programmable PMCs.
+	 * programmable PMCs.  One extra class slot is reserved for the
+	 * optional RAPL energy counters.
 	 */
-	pmc_mdep = pmc_mdep_alloc(2);
+	pmc_mdep = pmc_mdep_alloc(3);
 
 	pmc_mdep->pmd_cputype = cputype;
 
@@ -1152,6 +1153,11 @@ pmc_amd_initialize(void)
 
 	PMCDBG0(MDP,INI,0,"amd-initialize");
 
+	/* RAPL takes the reserved last slot; drop it if the probe fails. */
+	error = pmc_rapl_initialize(pmc_mdep, ncpus, pmc_mdep->pmd_nclass - 1);
+	if (error != 0)
+		pmc_mdep->pmd_nclass--;
+
 	return (pmc_mdep);
 
   error:
@@ -1173,6 +1179,9 @@ pmc_amd_finalize(struct pmc_mdep *md)
 #if	defined(INVARIANTS)
 	int classindex, i, ncpus, pmcclass;
 #endif
+
+	/* Safe even if the RAPL class was skipped at initialize time. */
+	pmc_rapl_finalize(md);
 
 	pmc_tsc_finalize(md);
 
