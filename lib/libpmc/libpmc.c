@@ -176,8 +176,7 @@ static const struct pmc_event_descr tsc_event_table[] =
 	__PMC_EV_ALIAS_TSC()
 };
 
-static const struct pmc_event_descr rapl_event_table[] =
-{
+static const struct pmc_event_descr rapl_event_table[] = {
 	__PMC_EV_RAPL()
 };
 
