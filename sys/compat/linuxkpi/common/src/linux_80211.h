@@ -194,6 +194,11 @@ struct lkpi_sta {
 	struct task		txq_task;
 	struct mbufq		txq;
 	struct mtx		txq_mtx;
+#ifdef __MidnightBSD__
+	/* MNBSD-KPI: see lkpi_80211_txq_task(); protected by nifree_mtx. */
+	TAILQ_ENTRY(lkpi_sta)	nifree_entry;
+	bool			nifree_queued;
+#endif
 
 	struct ieee80211_key_conf *kc[IEEE80211_WEP_NKID];
 	enum ieee80211_sta_state state;
@@ -294,6 +299,12 @@ struct lkpi_hw {	/* name it mac80211_sc? */
 	struct task		rxq_task;
 	struct mbufq		rxq;
 	struct mtx		rxq_mtx;
+#ifdef __MidnightBSD__
+	/* MNBSD-KPI: deferred node release for lkpi_80211_txq_task(). */
+	struct task		nifree_task;
+	struct mtx		nifree_mtx;
+	TAILQ_HEAD(, lkpi_sta)	nifree_list;
+#endif
 
 	/* Scan functions we overload to handle depending on scan mode. */
 	void                    (*ic_scan_curchan)(struct ieee80211_scan_state *,

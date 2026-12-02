@@ -207,6 +207,9 @@ static void lkpi_80211_txq_tx_one(struct lkpi_sta *, struct mbuf *);
 static void lkpi_80211_txq_task(void *, int);
 static void lkpi_80211_lhw_rxq_task(void *, int);
 #ifdef __MidnightBSD__
+static void lkpi_80211_nifree_task(void *, int);
+#endif
+#ifdef __MidnightBSD__
 static void lkpi_80211_restart_task(void *, int);
 #endif
 static void lkpi_ieee80211_free_skb_mbuf(void *);
@@ -6609,6 +6612,60 @@ ops_tx:
 	wiphy_unlock(hw->wiphy);
 }
 
+#ifdef __MidnightBSD__
+/*
+ * MNBSD-KPI: local fix, not in FreeBSD.
+ * Release the node references lkpi_80211_txq_task() could not drop itself.
+ * This may be the last reference; lkpi_lsta_free() then drains the txq_task,
+ * which is fine from here as we are not that task.
+ */
+static void
+lkpi_80211_nifree_task(void *ctx, int pending __unused)
+{
+	struct lkpi_hw *lhw;
+	struct lkpi_sta *lsta;
+	struct ieee80211_node *ni;
+
+	lhw = ctx;
+
+	mtx_lock(&lhw->nifree_mtx);
+	while ((lsta = TAILQ_FIRST(&lhw->nifree_list)) != NULL) {
+		TAILQ_REMOVE(&lhw->nifree_list, lsta, nifree_entry);
+		lsta->nifree_queued = false;
+		ni = lsta->ni;
+		mtx_unlock(&lhw->nifree_mtx);
+		/* ni and lsta may be gone after this. */
+		ieee80211_free_node(ni);
+		mtx_lock(&lhw->nifree_mtx);
+	}
+	mtx_unlock(&lhw->nifree_mtx);
+}
+
+/*
+ * Give up the node reference lkpi_80211_txq_task() held while transmitting.
+ * It must not be the last one to go from within the task, so hand it to
+ * lkpi_80211_nifree_task().  If the lsta is on the list already, the list
+ * holds another reference and ours cannot be the last; drop it under the
+ * lock so that stays true.
+ */
+static void
+lkpi_80211_txq_task_rele(struct lkpi_hw *lhw, struct lkpi_sta *lsta,
+    struct ieee80211_node *ni)
+{
+
+	mtx_lock(&lhw->nifree_mtx);
+	if (lsta->nifree_queued) {
+		ieee80211_free_node(ni);
+		mtx_unlock(&lhw->nifree_mtx);
+		return;
+	}
+	lsta->nifree_queued = true;
+	TAILQ_INSERT_TAIL(&lhw->nifree_list, lsta, nifree_entry);
+	mtx_unlock(&lhw->nifree_mtx);
+	taskqueue_enqueue(taskqueue_thread, &lhw->nifree_task);
+}
+#endif
+
 static void
 lkpi_80211_txq_task(void *ctx, int pending)
 {
@@ -6616,6 +6673,10 @@ lkpi_80211_txq_task(void *ctx, int pending)
 	struct mbufq mq;
 	struct mbuf *m;
 	bool shall_tx;
+#ifdef __MidnightBSD__
+	struct ieee80211_node *ni;
+	struct lkpi_hw *lhw;
+#endif
 
 	lsta = ctx;
 
@@ -6655,11 +6716,33 @@ lkpi_80211_txq_task(void *ctx, int pending)
 	 */
 	LKPI_80211_LSTA_TXQ_UNLOCK(lsta);
 
+#ifdef __MidnightBSD__
+	/*
+	 * MNBSD-KPI: local fix, not in FreeBSD.
+	 * Each mbuf holds a reference on lsta->ni and it may be the last one.
+	 * If the driver drops the frame right away (e.g., iwlwifi for the
+	 * DEAUTH sent after the sta was removed) the node, and with it the
+	 * lsta, was freed from within this task: lkpi_lsta_free() then
+	 * drained the txq_task, i.e., waited for itself forever on the
+	 * system-wide taskqueue_thread while holding the wiphy lock.
+	 * Hold our own reference while we work and let another task drop it.
+	 * Without mbufs we have no reference to rely on; leave the lsta alone.
+	 */
+	if (mbufq_empty(&mq))
+		return;
+	ni = ieee80211_ref_node(lsta->ni);
+	lhw = ni->ni_ic->ic_softc;
+#endif
+
 	m = mbufq_dequeue(&mq);
 	while (m != NULL) {
 		lkpi_80211_txq_tx_one(lsta, m);
 		m = mbufq_dequeue(&mq);
 	}
+
+#ifdef __MidnightBSD__
+	lkpi_80211_txq_task_rele(lhw, lsta, ni);
+#endif
 }
 
 static int
@@ -7582,6 +7665,12 @@ linuxkpi_ieee80211_alloc_hw(size_t priv_len, const struct ieee80211_ops *ops)
 	mbufq_init(&lhw->rxq, 32 * NAPI_POLL_WEIGHT);
 	lhw->rxq_stopped = false;
 #ifdef __MidnightBSD__
+	/* MNBSD-KPI: deferred node release for lkpi_80211_txq_task(). */
+	mtx_init(&lhw->nifree_mtx, "lhw-nifree", NULL, MTX_DEF);
+	TAILQ_INIT(&lhw->nifree_list);
+	TASK_INIT(&lhw->nifree_task, 0, lkpi_80211_nifree_task, lhw);
+#endif
+#ifdef __MidnightBSD__
 	TASK_INIT(&lhw->restart_task, 0, lkpi_80211_restart_task, lhw);
 	lhw->restart_state = 0;
 #endif
@@ -7613,6 +7702,13 @@ linuxkpi_ieee80211_iffree(struct ieee80211_hw *hw)
 	int ac;
 
 	lhw = HW_TO_LHW(hw);
+#ifdef __MidnightBSD__
+	/* MNBSD-KPI: no lsta is left to queue anything by now. */
+	taskqueue_drain(taskqueue_thread, &lhw->nifree_task);
+	KASSERT(TAILQ_EMPTY(&lhw->nifree_list), ("%s: lhw %p nifree_list not "
+	    "empty\n", __func__, lhw));
+	mtx_destroy(&lhw->nifree_mtx);
+#endif
 	free(lhw->ic, M_LKPI80211);
 	lhw->ic = NULL;
 
@@ -8085,8 +8181,17 @@ linuxkpi_ieee80211_ifdetach(struct ieee80211_hw *hw)
 #ifdef __MidnightBSD__
 	/* MNBSD-KPI: no restart may run past detach; never re-allowed. */
 	lkpi_80211_restart_block(lhw, LKPI_LHW_RESTART_DETACHED);
+	/*
+	 * MNBSD-KPI: release the node references lkpi_80211_txq_task() handed
+	 * off before net80211 goes away, and again for a last TX task that
+	 * ran while the vaps were destroyed.
+	 */
+	taskqueue_drain(taskqueue_thread, &lhw->nifree_task);
 #endif
 	ieee80211_ifdetach(ic);
+#ifdef __MidnightBSD__
+	taskqueue_drain(taskqueue_thread, &lhw->nifree_task);
+#endif
 }
 
 void
