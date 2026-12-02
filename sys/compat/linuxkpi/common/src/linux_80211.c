@@ -208,8 +208,6 @@ static void lkpi_80211_txq_task(void *, int);
 static void lkpi_80211_lhw_rxq_task(void *, int);
 #ifdef __MidnightBSD__
 static void lkpi_80211_nifree_task(void *, int);
-#endif
-#ifdef __MidnightBSD__
 static void lkpi_80211_restart_task(void *, int);
 #endif
 static void lkpi_ieee80211_free_skb_mbuf(void *);
@@ -6617,7 +6615,9 @@ ops_tx:
  * MNBSD-KPI: local fix, not in FreeBSD.
  * Release the node references lkpi_80211_txq_task() could not drop itself.
  * This may be the last reference; lkpi_lsta_free() then drains the txq_task,
- * which is fine from here as we are not that task.
+ * which is fine from here as we are not that task.  We share taskqueue_thread
+ * with it, but lkpi_lsta_free() cancels a pending txq_task first and only
+ * drains one which is running, i.e., on another thread.
  */
 static void
 lkpi_80211_nifree_task(void *ctx, int pending __unused)
@@ -7669,8 +7669,6 @@ linuxkpi_ieee80211_alloc_hw(size_t priv_len, const struct ieee80211_ops *ops)
 	mtx_init(&lhw->nifree_mtx, "lhw-nifree", NULL, MTX_DEF);
 	TAILQ_INIT(&lhw->nifree_list);
 	TASK_INIT(&lhw->nifree_task, 0, lkpi_80211_nifree_task, lhw);
-#endif
-#ifdef __MidnightBSD__
 	TASK_INIT(&lhw->restart_task, 0, lkpi_80211_restart_task, lhw);
 	lhw->restart_state = 0;
 #endif
@@ -7703,7 +7701,10 @@ linuxkpi_ieee80211_iffree(struct ieee80211_hw *hw)
 
 	lhw = HW_TO_LHW(hw);
 #ifdef __MidnightBSD__
-	/* MNBSD-KPI: no lsta is left to queue anything by now. */
+	/*
+	 * MNBSD-KPI: only a txq_task queues entries and each lsta drained its
+	 * own in lkpi_lsta_free(), so with all nodes gone nothing can follow.
+	 */
 	taskqueue_drain(taskqueue_thread, &lhw->nifree_task);
 	KASSERT(TAILQ_EMPTY(&lhw->nifree_list), ("%s: lhw %p nifree_list not "
 	    "empty\n", __func__, lhw));
