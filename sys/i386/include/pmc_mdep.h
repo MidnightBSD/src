@@ -51,6 +51,7 @@ struct pmc_mdep;
 
 #include <dev/hwpmc/hwpmc_amd.h> /* K7 and K8 */
 #include <dev/hwpmc/hwpmc_core.h>
+#include <dev/hwpmc/hwpmc_rapl.h>
 #include <dev/hwpmc/hwpmc_tsc.h>
 #include <dev/hwpmc/hwpmc_uncore.h>
 
