@@ -43,6 +43,7 @@
 #include <sys/sysctl.h>
 #include <sys/systm.h>
 
+#include <machine/atomic.h>
 #include <machine/specialreg.h>
 #include <machine/cpufunc.h>
 #include <machine/cputypes.h>
@@ -50,10 +51,13 @@
 
 #define	TZ_ZEROC			2731
 
-#define	THERM_CRITICAL_STATUS_LOG       0x20
-#define	THERM_CRITICAL_STATUS           0x10
+#define	THERM_LIMIT_LOGS		0xa000
+#define	THERM_POWER_LIMIT_LOG		0x0800
+#define	THERM_THRESHOLD_LOGS		0x0280
+#define	THERM_CRITICAL_STATUS_LOG	0x20
+#define	THERM_CRITICAL_STATUS		0x10
+#define	THERM_PROCHOT_LOG		0x08
 #define	THERM_STATUS_LOG		0x02
-#define	THERM_STATUS			0x01
 #define	THERM_STATUS_TEMP_SHIFT		16
 #define	THERM_STATUS_TEMP_MASK		0x7f
 #define	THERM_STATUS_RES_SHIFT		27
@@ -62,9 +66,9 @@
 #define	THERM_STATUS_VALID_MASK		0x01
 
 struct coretemp_softc {
-	device_t	sc_dev;
-	int		sc_tjmax;
-	unsigned int	sc_throttle_log;
+	device_t			sc_dev;
+	int				sc_tjmax;
+	struct sysctl_ctx_list		sc_sysctl_ctx;
 };
 
 /*
@@ -76,7 +80,6 @@ static int	coretemp_attach(device_t dev);
 static int	coretemp_detach(device_t dev);
 
 static uint64_t	coretemp_get_thermal_msr(int cpu);
-static void	coretemp_clear_thermal_msr(int cpu);
 static int	coretemp_get_val_sysctl(SYSCTL_HANDLER_ARGS);
 static int	coretemp_throttle_log_sysctl(SYSCTL_HANDLER_ARGS);
 
@@ -104,6 +107,7 @@ enum therm_info {
 };
 
 static devclass_t coretemp_devclass;
+static u_int coretemp_critical_reported;
 DRIVER_MODULE(coretemp, cpu, coretemp_driver, coretemp_devclass, NULL,
     NULL);
 
@@ -269,7 +273,8 @@ coretemp_attach(device_t dev)
 	if (bootverbose)
 		device_printf(dev, "Setting TjMax=%d\n", sc->sc_tjmax);
 
-	ctx = device_get_sysctl_ctx(dev);
+	ctx = &sc->sc_sysctl_ctx;
+	sysctl_ctx_init(ctx);
 
 	oid = SYSCTL_ADD_NODE(ctx,
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(pdev)), OID_AUTO,
@@ -306,13 +311,12 @@ coretemp_attach(device_t dev)
 static int
 coretemp_detach(device_t dev)
 {
-	return (0);
-}
+	struct coretemp_softc *sc;
 
-struct coretemp_args {
-	u_int		msr;
-	uint64_t	val;
-};
+	sc = device_get_softc(dev);
+	/* Drain the handlers before newbus frees the softc. */
+	return (sysctl_ctx_free(&sc->sc_sysctl_ctx));
+}
 
 /*
  * The digital temperature reading is located at bit 16
@@ -335,10 +339,56 @@ coretemp_get_thermal_msr(int cpu)
 }
 
 static void
-coretemp_clear_thermal_msr(int cpu)
+coretemp_clear_throttle_log(void *arg)
 {
-	x86_msr_op(MSR_THERM_STATUS, MSR_OP_RENDEZVOUS_ONE | MSR_OP_WRITE |
-	    MSR_OP_CPUID(cpu), 0, NULL);
+	int *error = arg;
+	u_int regs[4];
+	uint64_t keep;
+
+	/*
+	 * Preserve every other supported R/WC0 field.  These bits can
+	 * become set between an MSR read and write even on the same CPU.
+	 */
+	do_cpuid(1, regs);
+	if ((regs[3] & CPUID_ACPI) == 0) {
+		*error = ENXIO;
+		return;
+	}
+	keep = THERM_CRITICAL_STATUS_LOG | THERM_PROCHOT_LOG;
+	if ((regs[2] & CPUID2_TM2) != 0)
+		keep |= THERM_THRESHOLD_LOGS;
+	do_cpuid(6, regs);
+	if ((regs[0] & CPUTPM1_PLN) != 0)
+		keep |= THERM_POWER_LIMIT_LOG;
+	if ((regs[0] & CPUTPM1_HWP) != 0)
+		keep |= THERM_LIMIT_LOGS;
+	wrmsr(MSR_THERM_STATUS, keep);
+	*error = 0;
+}
+
+static void
+coretemp_report_critical(struct coretemp_softc *sc, uint64_t msr)
+{
+	int len, temp;
+	char stemp[16];
+
+	/* The critical status and log are independent of DTS validity. */
+	if ((msr & (THERM_CRITICAL_STATUS | THERM_CRITICAL_STATUS_LOG)) == 0 ||
+	    !atomic_cmpset_int(&coretemp_critical_reported, 0, 1))
+		return;
+
+	temp = -1;
+	if (((msr >> THERM_STATUS_VALID_SHIFT) & THERM_STATUS_VALID_MASK) !=
+	    0) {
+		temp = (int)((msr >> THERM_STATUS_TEMP_SHIFT) &
+		    THERM_STATUS_TEMP_MASK);
+		temp = (sc->sc_tjmax - temp) * 10 + TZ_ZEROC;
+	}
+	device_printf(sc->sc_dev, "critical temperature detected, "
+	    "suggest system shutdown\n");
+	len = snprintf(stemp, sizeof(stemp), "%d", temp);
+	if (len >= 0 && (size_t)len < sizeof(stemp))
+		devctl_notify("coretemp", "Thermal", stemp, "notify=0xcc");
 }
 
 static int
@@ -349,7 +399,6 @@ coretemp_get_val_sysctl(SYSCTL_HANDLER_ARGS)
 	int val, tmp;
 	struct coretemp_softc *sc;
 	enum therm_info type;
-	char stemp[16];
 
 	dev = (device_t) arg1;
 	msr = coretemp_get_thermal_msr(device_get_unit(dev));
@@ -379,32 +428,7 @@ coretemp_get_val_sysctl(SYSCTL_HANDLER_ARGS)
 		}
 	}
 
-	if (msr & THERM_STATUS_LOG) {
-		coretemp_clear_thermal_msr(device_get_unit(dev));
-		sc->sc_throttle_log = 1;
-
-		/*
-		 * Check for Critical Temperature Status and Critical
-		 * Temperature Log.  It doesn't really matter if the
-		 * current temperature is invalid because the "Critical
-		 * Temperature Log" bit will tell us if the Critical
-		 * Temperature has * been reached in past. It's not
-		 * directly related to the current temperature.
-		 *
-		 * If we reach a critical level, allow devctl(4)
-		 * to catch this and shutdown the system.
-		 */
-		if (msr & THERM_CRITICAL_STATUS) {
-			tmp = (msr >> THERM_STATUS_TEMP_SHIFT) &
-			    THERM_STATUS_TEMP_MASK;
-			tmp = (sc->sc_tjmax - tmp) * 10 + TZ_ZEROC;
-			device_printf(dev, "critical temperature detected, "
-			    "suggest system shutdown\n");
-			snprintf(stemp, sizeof(stemp), "%d", tmp);
-			devctl_notify("coretemp", "Thermal", stemp,
-			    "notify=0xcc");
-		}
-	}
+	coretemp_report_critical(sc, msr);
 
 	return (sysctl_handle_int(oidp, &val, 0, req));
 }
@@ -413,20 +437,17 @@ static int
 coretemp_throttle_log_sysctl(SYSCTL_HANDLER_ARGS)
 {
 	device_t dev;
+	cpuset_t cpus;
 	uint64_t msr;
-	int error, val;
+	int cpu, error, val;
 	struct coretemp_softc *sc;
 
 	dev = (device_t) arg1;
-	msr = coretemp_get_thermal_msr(device_get_unit(dev));
+	cpu = device_get_unit(dev);
+	msr = coretemp_get_thermal_msr(cpu);
 	sc = device_get_softc(dev);
-
-	if (msr & THERM_STATUS_LOG) {
-		coretemp_clear_thermal_msr(device_get_unit(dev));
-		sc->sc_throttle_log = 1;
-	}
-
-	val = sc->sc_throttle_log;
+	coretemp_report_critical(sc, msr);
+	val = (msr & THERM_STATUS_LOG) != 0;
 
 	error = sysctl_handle_int(oidp, &val, 0, req);
 
@@ -435,8 +456,8 @@ coretemp_throttle_log_sysctl(SYSCTL_HANDLER_ARGS)
 	else if (val != 0)
 		return (EINVAL);
 
-	coretemp_clear_thermal_msr(device_get_unit(dev));
-	sc->sc_throttle_log = 0;
-
-	return (0);
+	CPU_SETOF(cpu, &cpus);
+	smp_rendezvous_cpus(cpus, smp_no_rendezvous_barrier,
+	    coretemp_clear_throttle_log, smp_no_rendezvous_barrier, &error);
+	return (error);
 }
