@@ -8,6 +8,17 @@ Updating Information for MidnightBSD users.
 	single UDP packet could stop it.  Such messages are now counted
 	and dropped.  Rebuild and install world, then restart bsnmpd.
 
+	linux: fix memory corruption of set-ID Linux programs via
+	execve(2) (CVE-2026-127757, FreeBSD-SA-26:99.linux).  When a
+	multithreaded Linux process called execve(2), the exit cleanup
+	of its other threads (robust futex list, clear_child_tid) ran
+	after the new image was installed, so a local user could zero
+	chosen four-byte words in a set-user-ID or set-group-ID Linux
+	process, possibly leading to privilege escalation.  The cleanup
+	now runs before the old address space is destroyed.  Rebuild and
+	install the kernel and modules, then reboot.  Until then,
+	sysctl compat.linux.setid_allowed=0 avoids the problem.
+
 20261124:
 	zstd 1.6.0 fixes CVE-2026-124851.
 
