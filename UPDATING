@@ -1,5 +1,12 @@
 Updating Information for MidnightBSD users.
 
+20261203:
+	OpenSSL 1.1.1w: fix certificate verification, elliptic-curve,
+	SM2, DANE, and PEM vulnerabilities (CVE-2026-35189,
+	CVE-2026-54872, CVE-2026-77696, CVE-2026-84786,
+	CVE-2026-107493, CVE-2026-107496, and CVE-2026-121482).
+	Rebuild and install world, then restart services that use OpenSSL.
+
 20261202:
 	bsnmp: fix an unauthenticated remote denial of service in
 	bsnmpd(1) (CVE-2026-127756, FreeBSD-SA-26:98.bsnmp).  A message
