@@ -362,6 +362,7 @@ amdtemp_attach(device_t dev)
 	struct amdtemp_softc *sc;
 	struct sysctl_ctx_list *sysctlctx;
 	struct sysctl_oid *sysctlnode;
+	device_t smn;
 	uint32_t cpuid, family, model;
 	u_int bid;
 	int erratum319, unit;
@@ -513,21 +514,24 @@ amdtemp_attach(device_t dev)
 		return (ENXIO);
 	}
 
-	if (needsmn) {
-		sc->sc_smn = device_find_child(
-		    device_get_parent(dev), "amdsmn", -1);
-		if (sc->sc_smn == NULL) {
-			if (bootverbose)
-				device_printf(dev, "No amdsmn(4) device found\n");
-			return (ENXIO);
-		}
-	}
-
 	/* Find number of cores per package. */
 	sc->sc_ncores = (amd_feature2 & AMDID2_CMP) != 0 ?
 	    (cpu_procinfo2 & AMDID_CMP_CORES) + 1 : 1;
 	if (sc->sc_ncores > MAXCPU)
 		return (ENXIO);
+
+	if (needsmn) {
+		smn = device_find_child(device_get_parent(dev), "amdsmn", -1);
+		if (smn == NULL || !device_is_attached(smn)) {
+			if (bootverbose)
+				device_printf(dev,
+				    "No attached amdsmn(4) device\n");
+			return (ENXIO);
+		}
+		/* Hold the SMN device until all temperature handlers drain. */
+		device_busy(smn);
+		sc->sc_smn = smn;
+	}
 
 	mtx_init(&sc->sc_lock, "amdtemp", NULL, MTX_DEF);
 	if (erratum319)
@@ -554,9 +558,12 @@ amdtemp_attach(device_t dev)
 	sc->sc_ich.ich_arg = dev;
 	if (config_intrhook_establish(&sc->sc_ich) != 0) {
 		device_printf(dev, "config_intrhook_establish failed!\n");
+		config_intrhook_drain(&sc->sc_ich);
 		/* Only CPU temperature leaves have been registered. */
 		sysctl_ctx_free(sysctlctx);
 		mtx_destroy(&sc->sc_lock);
+		if (sc->sc_smn != NULL)
+			device_unbusy(sc->sc_smn);
 		return (ENXIO);
 	}
 
@@ -667,14 +674,18 @@ amdtemp_detach(device_t dev)
 	struct amdtemp_softc *sc = device_get_softc(dev);
 	int error;
 
+	/* The drains can drop Giant and allow a second detach attempt. */
+	device_busy(dev);
 	config_intrhook_drain(&sc->sc_ich);
 	/* Drain handlers in dev.cpu.N and dev.amdtemp.N before teardown. */
 	error = sysctl_ctx_free(&sc->sc_sysctl_ctx);
-	if (error != 0)
-		return (error);
-
-	mtx_destroy(&sc->sc_lock);
-	return (0);
+	if (error == 0) {
+		mtx_destroy(&sc->sc_lock);
+		if (sc->sc_smn != NULL)
+			device_unbusy(sc->sc_smn);
+	}
+	device_unbusy(dev);
+	return (error);
 }
 
 static int
