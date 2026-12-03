@@ -1,6 +1,11 @@
 Updating Information for MidnightBSD users.
 
 20261202:
+	intel_rapl: restrict energy_uj and power_mw reads to callers with
+	system PMC privilege to mitigate the RAPL power side channel
+	(CVE-2020-8694).  Rebuild and install the kernel, then reboot.
+	Telemetry monitoring normally requires root.
+
 	bsnmp: fix an unauthenticated remote denial of service in
 	bsnmpd(1) (CVE-2026-127756, FreeBSD-SA-26:98.bsnmp).  A message
 	with an unsupported SNMP version was not dropped, and with the
