@@ -1,6 +1,17 @@
 Updating Information for MidnightBSD users.
 
 20261203:
+	libpcap 1.10.7: CVE-2026-6554, CVE-2026-31912, CVE-2026-31911,
+	CVE-2026-6244, CVE-2026-0799 in the userland BPF interpreter.
+	A crafted BPF program passed to pcap_offline_filter(3) or
+	bpf_filter() could loop forever, abort the program, divide by
+	zero, or read and write out of bounds.  Programs compiled by
+	libpcap itself are not affected; applications that run filter
+	programs from untrusted sources are.  Rebuild and install world,
+	then restart programs that use libpcap.
+	The rpcap fixes in this release (CVE-2026-18313, CVE-2026-18238)
+	do not apply: remote capture is not built.
+
 	OpenSSL 1.1.1w: fix certificate verification, elliptic-curve,
 	SM2, DANE, and PEM vulnerabilities (CVE-2026-35189,
 	CVE-2026-54872, CVE-2026-77696, CVE-2026-84786,
