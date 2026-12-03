@@ -1,0 +1,44 @@
+Upgrade procedure for OpenSSL
+
+Source: https://github.com/openssl/openssl (tags openssl-VERSION)
+Release notes and signed source archives:
+https://openssl-library.org/source/
+
+The vendor branch is vendor/openssl and release tags are named
+vendor/openssl/VERSION.  It carries the upstream release tree except for
+repository metadata, development-only files, external submodules, fuzz
+corpora, and the test-store .gitignore that have historically been pruned.
+
+To upgrade to a new version:
+
+1. Fetch the upstream openssl-VERSION tag from the official repository and
+   verify the release source or tag signature when the signing key is
+   available.
+2. Replace the vendor branch with the upstream tag, preserving the existing
+   prune policy.  Stage with "git add -A -f" and compare the staged tree
+   byte-for-byte with the upstream tag, allowing only the documented pruned
+   paths.
+3. Tag the vendor commit vendor/openssl/VERSION and subtree-merge it at
+   crypto/openssl.
+4. Review secure/lib/libcrypto, secure/lib/libssl, secure/usr.bin/openssl,
+   and sys/crypto/openssl for source-list, generated-file, symbol-map, and
+   assembly changes.
+5. Build libcrypto, libssl, openssl(1), and the ossl kernel module.  Run the
+   upstream test suite and compare versioned exports before retaining a
+   stable-branch SONAME.
+
+Historically pruned from the vendor branch:
+
+  - .clang-format, .codespellrc, .git-blame-ignore-revs, .gitattributes,
+    .gitignore, .gitmodules, .pre-commit-config.yaml, and
+    .ctags.d/openssl-stage2/.gitignore
+  - .github/, dev/, fuzz/corpora, and util/mktar.sh
+  - cloudflare-quiche, gost-engine, krb5, oqs-provider, pkcs11-provider,
+    pyca-cryptography, python-ecdsa, tlsfuzzer, tlslite-ng, and wycheproof
+  - test/recipes/90-test_threads_data/store/.gitignore
+
+MidnightBSD integration is maintained outside the vendor subtree in the
+secure/ and sys/crypto/openssl build glue.  stable/4.1 retains the
+libcrypto.so.30 and libssl.so.30 SONAMEs only while ABI checks continue to
+pass.
+
