@@ -9,6 +9,20 @@ Updating Information for MidnightBSD users.
 	CVE-2026-124709.  Rebuild and install world, then restart
 	services that use OpenSSL.
 
+	expat: fix denial of service through quadratic CPU use in the
+	XML parser (CVE-2026-137992, CVE-2026-141595).  Repeated or
+	numerous #IMPLIED and #REQUIRED attribute declarations in a
+	document's internal DTD subset were all kept and then scanned
+	on every start tag of the element, so a crafted document could
+	make a program parsing it with libbsdxml spend CPU time
+	proportional to declarations times tags.  Untrusted XML reaches
+	the parser through libarchive(3) reading xar archives (tar(1),
+	mport(1)) and through unbound-anchor(8).  Duplicate declarations
+	are now ignored and only attributes with a default value are
+	scanned.  These are backports from libexpat ahead of its next
+	release.  Rebuild and install world, then restart programs that
+	parse XML.
+
 20261202:
 	intel_rapl: restrict energy_uj and power_mw reads to callers with
 	system PMC privilege to mitigate the RAPL power side channel
