@@ -8,6 +8,16 @@ Updating Information for MidnightBSD users.
 	single UDP packet could stop it.  Such messages are now counted
 	and dropped.  Rebuild and install world, then restart bsnmpd.
 
+	pam_xdg: fix arbitrary file deletion as root through a symbolic
+	link race (CVE-2026-127761, FreeBSD-SA-26:97.pam_xdg).  When the
+	last session of a user ended, pam_xdg(8) removed the runtime
+	directory under /var/run/xdg as root and followed a subdirectory
+	that the user had replaced with a symbolic link, deleting the
+	contents of its target.  Entries are now opened with O_NOFOLLOW
+	and the removal stays on the same file system.  Rebuild and
+	install world, then end existing login sessions and restart the
+	display manager, or reboot.
+
 	linux: fix memory corruption of set-ID Linux programs via
 	execve(2) (CVE-2026-127757, FreeBSD-SA-26:99.linux).  When a
 	multithreaded Linux process called execve(2), the exit cleanup
