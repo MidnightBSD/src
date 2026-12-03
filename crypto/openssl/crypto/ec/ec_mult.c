@@ -230,7 +230,25 @@ int ec_scalar_mul_ladder(const EC_GROUP *group, EC_POINT *r,
         }
     }
 
+    /*
+     * Pin the scalar to the public width of the group cardinality.  Without
+     * this, the work performed by the additions below depends on the secret
+     * scalar's most significant nonzero word.
+     */
+    if (!bn_set_top_fixed(k, group_top)) {
+        ECerr(EC_F_EC_SCALAR_MUL_LADDER, ERR_R_BN_LIB);
+        goto err;
+    }
+
     if (!BN_add(lambda, k, cardinality)) {
+        ECerr(EC_F_EC_SCALAR_MUL_LADDER, ERR_R_BN_LIB);
+        goto err;
+    }
+    /*
+     * Pin the sum one word above the cardinality.  Whether this addition
+     * carries must not change the width consumed by the next addition.
+     */
+    if (!bn_set_top_fixed(lambda, group_top + 1)) {
         ECerr(EC_F_EC_SCALAR_MUL_LADDER, ERR_R_BN_LIB);
         goto err;
     }

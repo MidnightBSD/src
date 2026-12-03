@@ -303,6 +303,8 @@ int X509_supported_extension(X509_EXTENSION *ex)
     return 0;
 }
 
+#define MAX_RELATIVE_CRLDPS 16
+
 static int setup_dp(X509 *x, DIST_POINT *dp)
 {
     X509_NAME *iname = NULL;
@@ -333,11 +335,18 @@ static int setup_dp(X509 *x, DIST_POINT *dp)
 
 static int setup_crldp(X509 *x)
 {
-    int i;
+    int i, relative = 0;
 
     x->crldp = X509_get_ext_d2i(x, NID_crl_distribution_points, &i, NULL);
     if (x->crldp == NULL && i != -1)
         return 0;
+    for (i = 0; i < sk_DIST_POINT_num(x->crldp); i++) {
+        DIST_POINT *dp = sk_DIST_POINT_value(x->crldp, i);
+
+        if (dp->distpoint != NULL && dp->distpoint->type == 1
+                && ++relative > MAX_RELATIVE_CRLDPS)
+            return 0;
+    }
     for (i = 0; i < sk_DIST_POINT_num(x->crldp); i++) {
         if (!setup_dp(x, sk_DIST_POINT_value(x->crldp, i)))
             return 0;

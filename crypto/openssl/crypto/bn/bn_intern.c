@@ -9,6 +9,7 @@
 
 #include "internal/cryptlib.h"
 #include "bn_local.h"
+#include "internal/constant_time.h"
 
 /*
  * Determine the modified width-(w+1) Non-Adjacent Form (wNAF) of 'scalar'.
@@ -154,6 +155,32 @@ void bn_set_all_zero(BIGNUM *a)
 
     for (i = a->top; i < a->dmax; i++)
         a->d[i] = 0;
+}
+
+/*
+ * Zero-extend |a| so that it occupies exactly |words| words, flag it
+ * BN_FLG_FIXED_TOP and leave its numeric value unchanged.
+ */
+int bn_set_top_fixed(BIGNUM *a, int words)
+{
+    size_t i, n = (size_t)words;
+    BN_ULONG mask;
+
+    if (words < a->top)
+        return 0;
+    if (bn_wexpand(a, words) == NULL) {
+        BNerr(BN_F_BN_EXPAND_INTERNAL, ERR_R_BN_LIB);
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        /* mask is all ones iff i < a->top, otherwise all zeros */
+        mask = value_barrier_bn((BN_ULONG)0
+                                - ((i - a->top) >> (8 * sizeof(i) - 1)));
+        a->d[i] &= mask;
+    }
+    a->top = words;
+    a->flags |= BN_FLG_FIXED_TOP;
+    return 1;
 }
 
 int bn_copy_words(BN_ULONG *out, const BIGNUM *in, int size)
