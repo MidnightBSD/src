@@ -51,6 +51,7 @@
 #include <sys/module.h>
 #include <sys/mutex.h>
 #include <sys/pcpu.h>
+#include <sys/priv.h>
 #include <sys/proc.h>
 #include <sys/sched.h>
 #include <sys/smp.h>
@@ -146,6 +147,7 @@ rapl_cpu_supported(void)
 		case 0x37:	/* Silvermont (Bay Trail) */
 		case 0x4a:	/* Silvermont (Merrifield) */
 		case 0x4c:	/* Airmont (Cherry Trail, Braswell) */
+		case 0x4d:	/* Silvermont (Avoton, Rangeley) */
 		case 0x5a:	/* Silvermont (Moorefield) */
 		case 0x5d:	/* Silvermont (SoFIA) */
 			return (false);
@@ -156,14 +158,15 @@ rapl_cpu_supported(void)
 
 /*
  * Number of low APIC ID bits that identify a CPU within its package, from
- * CPUID leaf 1Fh or 0Bh.  Leaf 1Fh may report module, tile and die levels
- * above the core level, so use the shift of the last level reported.
+ * CPUID leaf 1Fh or 0Bh, falling back to leaves 1 and 4.  Leaf 1Fh may
+ * report module, tile and die levels above the core level, so use the shift
+ * of the last level reported.
  */
 static u_int
 rapl_pkg_shift(void)
 {
 	u_int leaf, p[4], shift;
-	int i;
+	int i, max_cores, max_logical;
 
 	p[1] = 0;
 	leaf = 0;
@@ -175,8 +178,19 @@ rapl_pkg_shift(void)
 		leaf = 0x0b;
 		cpuid_count(leaf, 0, p);
 	}
-	if (p[1] == 0)
-		return (RAPL_PKG_SHIFT_NONE);
+	if (p[1] == 0) {
+		/* Match topo_probe_intel_0x4()'s core and SMT ID widths. */
+		max_logical = (cpu_feature & CPUID_HTT) != 0 ?
+		    (int)((cpu_procinfo & CPUID_HTT_CORES) >> 16) : 1;
+		if (max_logical <= 1)
+			return (0);
+		cpuid_count(0x04, 0, p);
+		max_cores = (int)((p[0] >> 26) & 0x3f) + 1;
+		if (max_cores > max_logical)
+			return (RAPL_PKG_SHIFT_NONE);
+		return (fls(max_logical / max_cores - 1) +
+		    fls(max_cores - 1));
+	}
 
 	shift = RAPL_PKG_SHIFT_NONE;
 	for (i = 0; i < 256; i++) {
@@ -480,7 +494,11 @@ rapl_sysctl_energy(SYSCTL_HANDLER_ARGS)
 {
 	struct rapl_softc *sc;
 	uint64_t ticks;
+	int error;
 
+	error = priv_check(req->td, PRIV_PMC_SYSTEM);
+	if (error != 0)
+		return (error);
 	sc = arg1;
 	mtx_lock_spin(&sc->sc_mtx);
 	ticks = sc->sc_energy_ticks;
@@ -494,7 +512,11 @@ rapl_sysctl_power(SYSCTL_HANDLER_ARGS)
 {
 	struct rapl_softc *sc;
 	uint32_t mw;
+	int error;
 
+	error = priv_check(req->td, PRIV_PMC_SYSTEM);
+	if (error != 0)
+		return (error);
 	sc = arg1;
 	mtx_lock_spin(&sc->sc_mtx);
 	mw = sc->sc_power_mw;
@@ -513,6 +535,7 @@ rapl_tick(void *arg)
 {
 	struct rapl_softc *sc;
 	sbintime_t now;
+	uint64_t energy;
 	uint32_t delta, raw;
 
 	sc = arg;
@@ -520,8 +543,9 @@ rapl_tick(void *arg)
 	if (sc->sc_detaching)
 		return;
 
-	if (PCPU_GET(cpuid) == sc->sc_cpu) {
-		raw = (uint32_t)rdmsr(MSR_PKG_ENERGY_STATUS);
+	if (PCPU_GET(cpuid) == sc->sc_cpu &&
+	    rdmsr_safe(MSR_PKG_ENERGY_STATUS, &energy) == 0) {
+		raw = (uint32_t)energy;
 		now = sbinuptime();
 		delta = raw - sc->sc_last_raw;
 		sc->sc_energy_ticks += delta;
