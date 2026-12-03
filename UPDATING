@@ -1,5 +1,13 @@
 Updating Information for MidnightBSD users.
 
+20261202:
+	bsnmp: fix an unauthenticated remote denial of service in
+	bsnmpd(1) (CVE-2026-127756, FreeBSD-SA-26:98.bsnmp).  A message
+	with an unsupported SNMP version was not dropped, and with the
+	snmp_vacm(3) module loaded the daemon then called abort(3), so a
+	single UDP packet could stop it.  Such messages are now counted
+	and dropped.  Rebuild and install world, then restart bsnmpd.
+
 20261124:
 	zstd 1.6.0 fixes CVE-2026-124851.
 
