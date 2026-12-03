@@ -41,6 +41,7 @@
 #include <dev/pci/pcireg.h>
 
 #include <dev/smbus/smbconf.h>
+#include <dev/smbus/smb.h>
 #include "smbus_if.h"
 
 #define	AMDSMB_DEBUG(x)	if (amdsmb_debug) (x)
@@ -175,9 +176,15 @@ static int
 amdsmb_detach(device_t dev)
 {
 	struct amdsmb_softc *amdsmb_sc = device_get_softc(dev);
+	int error;
 
+	device_busy(dev);
 	if (amdsmb_sc->smbus) {
-		device_delete_child(dev, amdsmb_sc->smbus);
+		error = device_delete_child(dev, amdsmb_sc->smbus);
+		if (error != 0) {
+			device_unbusy(dev);
+			return (error);
+		}
 		amdsmb_sc->smbus = NULL;
 	}
 
@@ -185,6 +192,7 @@ amdsmb_detach(device_t dev)
 	if (amdsmb_sc->res)
 		bus_release_resource(dev, SYS_RES_IOPORT, amdsmb_sc->rid,
 		    amdsmb_sc->res);
+	device_unbusy(dev);
 
 	return (0);
 }
@@ -208,69 +216,77 @@ amdsmb_callback(device_t dev, int index, void *data)
 static int
 amdsmb_ec_wait_write(struct amdsmb_softc *sc)
 {
-	int timeout = 500;
+	int timeout;
 
-	while (timeout-- && AMDSMB_ECINB(sc, EC_SC) & EC_SC_IBF)
+	for (timeout = 0; timeout < 500; timeout++) {
+		if ((AMDSMB_ECINB(sc, EC_SC) & EC_SC_IBF) == 0)
+			return (SMB_ENOERR);
 		DELAY(1);
-	if (timeout == 0) {
-		device_printf(sc->smbus, "timeout waiting for IBF to clear\n");
-		return (1);
 	}
-	return (0);
+	device_printf(sc->smbus, "timeout waiting for IBF to clear\n");
+	return (SMB_ETIMEOUT);
 }
 
 static int
 amdsmb_ec_wait_read(struct amdsmb_softc *sc)
 {
-	int timeout = 500;
+	int timeout;
 
-	while (timeout-- && ~AMDSMB_ECINB(sc, EC_SC) & EC_SC_OBF)
+	for (timeout = 0; timeout < 500; timeout++) {
+		if ((AMDSMB_ECINB(sc, EC_SC) & EC_SC_OBF) != 0)
+			return (SMB_ENOERR);
 		DELAY(1);
-	if (timeout == 0) {
-		device_printf(sc->smbus, "timeout waiting for OBF to set\n");
-		return (1);
 	}
-	return (0);
+	device_printf(sc->smbus, "timeout waiting for OBF to set\n");
+	return (SMB_ETIMEOUT);
 }
 
 static int
 amdsmb_ec_read(struct amdsmb_softc *sc, u_char addr, u_char *data)
 {
+	int error;
 
 	AMDSMB_LOCK_ASSERT(sc);
-	if (amdsmb_ec_wait_write(sc))
-		return (1);
+	error = amdsmb_ec_wait_write(sc);
+	if (error != SMB_ENOERR)
+		return (error);
 	AMDSMB_ECOUTB(sc, EC_CMD, EC_CMD_RD);
 
-	if (amdsmb_ec_wait_write(sc))
-		return (1);
+	error = amdsmb_ec_wait_write(sc);
+	if (error != SMB_ENOERR)
+		return (error);
 	AMDSMB_ECOUTB(sc, EC_DATA, addr);
 
-	if (amdsmb_ec_wait_read(sc))
-		return (1);
+	error = amdsmb_ec_wait_read(sc);
+	if (error != SMB_ENOERR)
+		return (error);
 	*data = AMDSMB_ECINB(sc, EC_DATA);
 
-	return (0);
+	return (SMB_ENOERR);
 }
 
 static int
 amdsmb_ec_write(struct amdsmb_softc *sc, u_char addr, u_char data)
 {
+	int error;
 
 	AMDSMB_LOCK_ASSERT(sc);
-	if (amdsmb_ec_wait_write(sc))
-		return (1);
+	error = amdsmb_ec_wait_write(sc);
+	if (error != SMB_ENOERR)
+		return (error);
 	AMDSMB_ECOUTB(sc, EC_CMD, EC_CMD_WR);
 
-	if (amdsmb_ec_wait_write(sc))
-		return (1);
+	error = amdsmb_ec_wait_write(sc);
+	if (error != SMB_ENOERR)
+		return (error);
 	AMDSMB_ECOUTB(sc, EC_DATA, addr);
 
-	if (amdsmb_ec_wait_write(sc))
-		return (1);
+	error = amdsmb_ec_wait_write(sc);
+	if (error != SMB_ENOERR)
+		return (error);
 	AMDSMB_ECOUTB(sc, EC_DATA, data);
 
-	return (0);
+	return (SMB_ENOERR);
 }
 
 static int
@@ -280,19 +296,21 @@ amdsmb_wait(struct amdsmb_softc *sc)
 	int error, count;
 
 	AMDSMB_LOCK_ASSERT(sc);
-	amdsmb_ec_read(sc, SMB_PRTCL, &temp);
-	if (temp != 0)
-	{
-		count = 10000;
-		do {
-			DELAY(500);
-			amdsmb_ec_read(sc, SMB_PRTCL, &temp);
-		} while (temp != 0 && count--);
-		if (count == 0)
-			return (SMB_ETIMEOUT);
+	error = amdsmb_ec_read(sc, SMB_PRTCL, &temp);
+	if (error != SMB_ENOERR)
+		return (error);
+	for (count = 0; temp != 0 && count < 10000; count++) {
+		DELAY(500);
+		error = amdsmb_ec_read(sc, SMB_PRTCL, &temp);
+		if (error != SMB_ENOERR)
+			return (error);
 	}
+	if (temp != 0)
+		return (SMB_ETIMEOUT);
 
-	amdsmb_ec_read(sc, SMB_STS, &sts);
+	error = amdsmb_ec_read(sc, SMB_STS, &sts);
+	if (error != SMB_ENOERR)
+		return (error);
 	sts &= SMB_STS_STATUS;
 	AMDSMB_DEBUG(printf("amdsmb: STS=0x%x\n", sts));
 
@@ -345,10 +363,11 @@ amdsmb_quick(device_t dev, u_char slave, int how)
 	}
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, protocol);
-
-	error = amdsmb_wait(sc);
+	error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL, protocol);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
 
 	AMDSMB_DEBUG(printf(", error=0x%x\n", error));
 	AMDSMB_UNLOCK(sc);
@@ -363,11 +382,14 @@ amdsmb_sendb(device_t dev, u_char slave, char byte)
 	int error;
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, byte);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_WRITE | SMB_PRTCL_BYTE);
-
-	error = amdsmb_wait(sc);
+	error = amdsmb_ec_write(sc, SMB_CMD, byte);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_WRITE | SMB_PRTCL_BYTE);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
 
 	AMDSMB_DEBUG(printf("amdsmb: SENDB to 0x%x, byte=0x%x, error=0x%x\n",
 	   slave, byte, error));
@@ -383,14 +405,22 @@ amdsmb_recvb(device_t dev, u_char slave, char *byte)
 	int error;
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_READ | SMB_PRTCL_BYTE);
+	error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_READ | SMB_PRTCL_BYTE);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_read(sc, SMB_DATA, byte);
 
-	if ((error = amdsmb_wait(sc)) == SMB_ENOERR)
-		amdsmb_ec_read(sc, SMB_DATA, byte);
-
-	AMDSMB_DEBUG(printf("amdsmb: RECVB from 0x%x, byte=0x%x, error=0x%x\n",
-	    slave, *byte, error));
+	if (error == SMB_ENOERR) {
+		AMDSMB_DEBUG(printf("amdsmb: RECVB from 0x%x, byte=0x%x\n",
+		    slave, *byte));
+	} else {
+		AMDSMB_DEBUG(printf("amdsmb: RECVB from 0x%x, error=0x%x\n",
+		    slave, error));
+	}
 	AMDSMB_UNLOCK(sc);
 
 	return (error);
@@ -403,12 +433,16 @@ amdsmb_writeb(device_t dev, u_char slave, char cmd, char byte)
 	int error;
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, cmd);
-	amdsmb_ec_write(sc, SMB_DATA, byte);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_WRITE | SMB_PRTCL_BYTE_DATA);
-
-	error = amdsmb_wait(sc);
+	error = amdsmb_ec_write(sc, SMB_CMD, cmd);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_DATA, byte);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_WRITE | SMB_PRTCL_BYTE_DATA);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
 
 	AMDSMB_DEBUG(printf("amdsmb: WRITEB to 0x%x, cmd=0x%x, byte=0x%x, "
 	    "error=0x%x\n", slave, cmd, byte, error));
@@ -424,15 +458,24 @@ amdsmb_readb(device_t dev, u_char slave, char cmd, char *byte)
 	int error;
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, cmd);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_READ | SMB_PRTCL_BYTE_DATA);
+	error = amdsmb_ec_write(sc, SMB_CMD, cmd);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_READ | SMB_PRTCL_BYTE_DATA);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_read(sc, SMB_DATA, byte);
 
-	if ((error = amdsmb_wait(sc)) == SMB_ENOERR)
-		amdsmb_ec_read(sc, SMB_DATA, byte);
-
-	AMDSMB_DEBUG(printf("amdsmb: READB from 0x%x, cmd=0x%x, byte=0x%x, "
-	    "error=0x%x\n", slave, cmd, (unsigned char)*byte, error));
+	if (error == SMB_ENOERR) {
+		AMDSMB_DEBUG(printf("amdsmb: READB from 0x%x, cmd=0x%x, "
+		    "byte=0x%x\n", slave, cmd, (unsigned char)*byte));
+	} else {
+		AMDSMB_DEBUG(printf("amdsmb: READB from 0x%x, cmd=0x%x, "
+		    "error=0x%x\n", slave, cmd, error));
+	}
 	AMDSMB_UNLOCK(sc);
 
 	return (error);
@@ -445,13 +488,18 @@ amdsmb_writew(device_t dev, u_char slave, char cmd, short word)
 	int error;
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, cmd);
-	amdsmb_ec_write(sc, SMB_DATA, word);
-	amdsmb_ec_write(sc, SMB_DATA + 1, word >> 8);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_WRITE | SMB_PRTCL_WORD_DATA);
-
-	error = amdsmb_wait(sc);
+	error = amdsmb_ec_write(sc, SMB_CMD, cmd);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_DATA, word);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_DATA + 1, word >> 8);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_WRITE | SMB_PRTCL_WORD_DATA);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
 
 	AMDSMB_DEBUG(printf("amdsmb: WRITEW to 0x%x, cmd=0x%x, word=0x%x, "
 	    "error=0x%x\n", slave, cmd, word, error));
@@ -468,18 +516,28 @@ amdsmb_readw(device_t dev, u_char slave, char cmd, short *word)
 	int error;
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, cmd);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_READ | SMB_PRTCL_WORD_DATA);
-
-	if ((error = amdsmb_wait(sc)) == SMB_ENOERR) {
-		amdsmb_ec_read(sc, SMB_DATA + 0, &temp[0]);
-		amdsmb_ec_read(sc, SMB_DATA + 1, &temp[1]);
+	error = amdsmb_ec_write(sc, SMB_CMD, cmd);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_READ | SMB_PRTCL_WORD_DATA);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_read(sc, SMB_DATA + 0, &temp[0]);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_read(sc, SMB_DATA + 1, &temp[1]);
+	if (error == SMB_ENOERR)
 		*word = temp[0] | (temp[1] << 8);
-	}
 
-	AMDSMB_DEBUG(printf("amdsmb: READW from 0x%x, cmd=0x%x, word=0x%x, "
-	    "error=0x%x\n", slave, cmd, (unsigned short)*word, error));
+	if (error == SMB_ENOERR) {
+		AMDSMB_DEBUG(printf("amdsmb: READW from 0x%x, cmd=0x%x, "
+		    "word=0x%x\n", slave, cmd, (unsigned short)*word));
+	} else {
+		AMDSMB_DEBUG(printf("amdsmb: READW from 0x%x, cmd=0x%x, "
+		    "error=0x%x\n", slave, cmd, error));
+	}
 	AMDSMB_UNLOCK(sc);
 
 	return (error);
@@ -492,18 +550,22 @@ amdsmb_bwrite(device_t dev, u_char slave, char cmd, u_char count, char *buf)
 	u_char i;
 	int error;
 
-	if (count < 1 || count > 32)
+	if (count < 1 || count > SMB_MAXBLOCKSIZE)
 		return (SMB_EINVAL);
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, cmd);
-	amdsmb_ec_write(sc, SMB_BCNT, count);
-	for (i = 0; i < count; i++)
-		amdsmb_ec_write(sc, SMB_DATA + i, buf[i]);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_WRITE | SMB_PRTCL_BLOCK_DATA);
-
-	error = amdsmb_wait(sc);
+	error = amdsmb_ec_write(sc, SMB_CMD, cmd);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_BCNT, count);
+	for (i = 0; error == SMB_ENOERR && i < count; i++)
+		error = amdsmb_ec_write(sc, SMB_DATA + i, buf[i]);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_WRITE | SMB_PRTCL_BLOCK_DATA);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
 
 	AMDSMB_DEBUG(printf("amdsmb: WRITEBLK to 0x%x, count=0x%x, cmd=0x%x, "
 	    "error=0x%x", slave, count, cmd, error));
@@ -516,26 +578,34 @@ static int
 amdsmb_bread(device_t dev, u_char slave, char cmd, u_char *count, char *buf)
 {
 	struct amdsmb_softc *sc = (struct amdsmb_softc *)device_get_softc(dev);
-	u_char data, len, i;
+	u_char capacity, data, len, i;
 	int error;
 
-	if (*count < 1 || *count > 32)
+	capacity = *count;
+	if (capacity < 1 || capacity > SMB_MAXBLOCKSIZE)
 		return (SMB_EINVAL);
 
 	AMDSMB_LOCK(sc);
-	amdsmb_ec_write(sc, SMB_CMD, cmd);
-	amdsmb_ec_write(sc, SMB_ADDR, slave);
-	amdsmb_ec_write(sc, SMB_PRTCL, SMB_PRTCL_READ | SMB_PRTCL_BLOCK_DATA);
-
-	if ((error = amdsmb_wait(sc)) == SMB_ENOERR) {
-		amdsmb_ec_read(sc, SMB_BCNT, &len);
-		for (i = 0; i < len; i++) {
-			amdsmb_ec_read(sc, SMB_DATA + i, &data);
-			if (i < *count)
-				buf[i] = data;
-		}
-		*count = len;
+	error = amdsmb_ec_write(sc, SMB_CMD, cmd);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_ADDR, slave);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_write(sc, SMB_PRTCL,
+		    SMB_PRTCL_READ | SMB_PRTCL_BLOCK_DATA);
+	if (error == SMB_ENOERR)
+		error = amdsmb_wait(sc);
+	if (error == SMB_ENOERR)
+		error = amdsmb_ec_read(sc, SMB_BCNT, &len);
+	if (error == SMB_ENOERR &&
+	    (len < 1 || len > SMB_MAXBLOCKSIZE))
+		error = SMB_EBUSERR;
+	for (i = 0; error == SMB_ENOERR && i < len; i++) {
+		error = amdsmb_ec_read(sc, SMB_DATA + i, &data);
+		if (error == SMB_ENOERR && i < capacity)
+			buf[i] = data;
 	}
+	if (error == SMB_ENOERR)
+		*count = MIN(len, capacity);
 
 	AMDSMB_DEBUG(printf("amdsmb: READBLK to 0x%x, count=0x%x, cmd=0x%x, "
 	    "error=0x%x", slave, *count, cmd, error));
