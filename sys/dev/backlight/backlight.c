@@ -50,6 +50,7 @@ struct backlight_softc {
 	struct cdev *alias;
 	int unit;
 	device_t dev;
+	struct sx lock;
 	uint32_t cached_brightness;
 	bool cached_brightness_valid;
 };
@@ -64,6 +65,7 @@ backlight_ioctl(struct cdev *dev, u_long cmd, caddr_t data,
 	int error;
 
 	sc = dev->si_drv1;
+	sx_xlock(&sc->lock);
 
 	switch (cmd) {
 	case BACKLIGHTGETSTATUS:
@@ -81,11 +83,15 @@ backlight_ioctl(struct cdev *dev, u_long cmd, caddr_t data,
 		break;
 	case BACKLIGHTUPDATESTATUS:
 		bcopy(data, &props, sizeof(struct backlight_props));
-		if (props.brightness > 100)
-			return (ERANGE);
+		if (props.brightness > 100) {
+			error = ERANGE;
+			break;
+		}
 		if (sc->cached_brightness_valid &&
-		    props.brightness == sc->cached_brightness)
-			return (0);
+		    props.brightness == sc->cached_brightness) {
+			error = 0;
+			break;
+		}
 		error = BACKLIGHT_UPDATE_STATUS(sc->dev, &props);
 		if (error == 0 && props.brightness > 100)
 			error = ERANGE;
@@ -102,9 +108,11 @@ backlight_ioctl(struct cdev *dev, u_long cmd, caddr_t data,
 			bcopy(&info, data, sizeof(struct backlight_info));
 		break;
 	default:
-		return (ENOIOCTL);
+		error = ENOIOCTL;
+		break;
 	}
 
+	sx_xunlock(&sc->lock);
 	return (error);
 }
 
@@ -125,6 +133,7 @@ backlight_register(const char *name, device_t dev)
 	sc = malloc(sizeof(*sc), M_BACKLIGHT, M_WAITOK | M_ZERO);
 	sc->unit = -1;
 	sc->dev = dev;
+	sx_init(&sc->lock, "backlight softc");
 	memset(&props, 0, sizeof(props));
 	error = BACKLIGHT_GET_STATUS(sc->dev, &props);
 	if (error == 0 && props.brightness <= 100 &&
@@ -162,6 +171,7 @@ fail:
 	if (sc->unit != -1)
 		free_unr(backlight_unit, sc->unit);
 	sx_xunlock(&backlight_sx);
+	sx_destroy(&sc->lock);
 	free(sc, M_BACKLIGHT);
 	return (NULL);
 }
@@ -180,6 +190,7 @@ backlight_destroy(struct cdev *dev)
 	free_unr(backlight_unit, sc->unit);
 	destroy_dev(dev);
 	sx_xunlock(&backlight_sx);
+	sx_destroy(&sc->lock);
 	free(sc, M_BACKLIGHT);
 	return (0);
 }

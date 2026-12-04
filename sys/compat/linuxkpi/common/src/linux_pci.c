@@ -2382,8 +2382,8 @@ linux_backlight_get_status(device_t dev, struct backlight_props *props)
 	    pdev->dev.bd->props.brightness >
 	    pdev->dev.bd->props.max_brightness)
 		return (ERANGE);
-	props->brightness = pdev->dev.bd->props.brightness;
-	props->brightness = props->brightness * 100 / pdev->dev.bd->props.max_brightness;
+	props->brightness = (uint64_t)pdev->dev.bd->props.brightness * 100 /
+	    pdev->dev.bd->props.max_brightness;
 	props->nlevels = 0;
 
 	return (0);

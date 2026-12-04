@@ -72,6 +72,7 @@ struct pwm_backlight_softc {
 	uint64_t	period;
 	uint64_t	duty;
 	bool		enabled;
+	bool		regulator_enabled;
 };
 
 static int pwm_backlight_find_level_per_percent(struct pwm_backlight_softc *sc,
@@ -111,6 +112,8 @@ pwm_backlight_attach(device_t dev)
 	sc->nlevels = 0;
 	sc->max_level = 0;
 	sc->current_level = -1;
+	sc->enabled = false;
+	sc->regulator_enabled = false;
 
 	rv = pwm_get_by_ofw_propidx(dev, node, "pwms", 0, &sc->channel);
 	if (rv != 0) {
@@ -188,23 +191,46 @@ pwm_backlight_attach(device_t dev)
 		}
 	}
 
-	regulator_enable(sc->power_supply);
+	rv = regulator_enable(sc->power_supply);
+	if (rv != 0) {
+		device_printf(dev, "Cannot enable power supply: %d\n", rv);
+		goto fail_levels;
+	}
+	sc->regulator_enabled = true;
 	sc->channel->enabled = true;
-	PWMBUS_CHANNEL_CONFIG(sc->channel->dev, sc->channel->channel,
+	rv = PWMBUS_CHANNEL_CONFIG(sc->channel->dev, sc->channel->channel,
 	    sc->channel->period, sc->channel->duty);
-	PWMBUS_CHANNEL_ENABLE(sc->channel->dev, sc->channel->channel,
+	if (rv != 0) {
+		device_printf(dev, "Cannot configure PWM channel: %d\n", rv);
+		goto fail_levels;
+	}
+	rv = PWMBUS_CHANNEL_ENABLE(sc->channel->dev, sc->channel->channel,
 	    sc->channel->enabled);
+	sc->enabled = true;
+	if (rv != 0) {
+		device_printf(dev, "Cannot enable PWM channel: %d\n", rv);
+		goto fail_levels;
+	}
 
 	sc->cdev = backlight_register("pwm_backlight", dev);
 	if (sc->cdev == NULL) {
 		device_printf(dev, "Cannot register as a backlight\n");
-		regulator_disable(sc->power_supply);
 		goto fail_levels;
 	}
 
 	return (0);
 
 fail_levels:
+	if (sc->enabled) {
+		sc->channel->enabled = false;
+		PWMBUS_CHANNEL_ENABLE(sc->channel->dev,
+		    sc->channel->channel, false);
+		sc->enabled = false;
+	}
+	if (sc->regulator_enabled) {
+		regulator_disable(sc->power_supply);
+		sc->regulator_enabled = false;
+	}
 	if (sc->levels != NULL)
 		OF_prop_free(sc->levels);
 	regulator_release(sc->power_supply);
@@ -221,9 +247,18 @@ pwm_backlight_detach(device_t dev)
 	sc = device_get_softc(dev);
 	if (sc->cdev != NULL)
 		backlight_destroy(sc->cdev);
+	if (sc->enabled) {
+		sc->channel->enabled = false;
+		PWMBUS_CHANNEL_ENABLE(sc->channel->dev,
+		    sc->channel->channel, false);
+		sc->enabled = false;
+	}
 	if (sc->nlevels > 0)
 		OF_prop_free(sc->levels);
-	regulator_disable(sc->power_supply);
+	if (sc->regulator_enabled) {
+		regulator_disable(sc->power_supply);
+		sc->regulator_enabled = false;
+	}
 	regulator_release(sc->power_supply);
 	free(sc->channel, M_DEVBUF);
 	return (0);
@@ -264,7 +299,6 @@ static int
 pwm_backlight_update_status(device_t dev, struct backlight_props *props)
 {
 	struct pwm_backlight_softc *sc;
-	int reg_status;
 	int error;
 
 	sc = device_get_softc(dev);
@@ -288,18 +322,16 @@ pwm_backlight_update_status(device_t dev, struct backlight_props *props)
 	    sc->channel->period, sc->channel->duty);
 	PWMBUS_CHANNEL_ENABLE(sc->channel->dev, sc->channel->channel,
 	    sc->channel->enabled);
-	error = regulator_status(sc->power_supply, &reg_status);
-	if (error != 0)
-		device_printf(dev,
-		    "Cannot get power-supply status: %d\n", error);
-	else {
-		if (props->brightness > 0) {
-			if (reg_status != REGULATOR_STATUS_ENABLED)
-				regulator_enable(sc->power_supply);
-		} else {
-			if (reg_status == REGULATOR_STATUS_ENABLED)
-				regulator_disable(sc->power_supply);
-		}
+	if (props->brightness > 0 && !sc->regulator_enabled) {
+		error = regulator_enable(sc->power_supply);
+		if (error != 0)
+			return (error);
+		sc->regulator_enabled = true;
+	} else if (props->brightness == 0 && sc->regulator_enabled) {
+		error = regulator_disable(sc->power_supply);
+		if (error != 0)
+			return (error);
+		sc->regulator_enabled = false;
 	}
 
 	return (0);
