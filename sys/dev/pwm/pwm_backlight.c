@@ -64,6 +64,7 @@ struct pwm_backlight_softc {
 	pwm_channel_t	channel;
 	uint32_t	*levels;
 	ssize_t		nlevels;
+	uint32_t	max_level;
 	int		default_level;
 	ssize_t		current_level;
 
@@ -71,9 +72,13 @@ struct pwm_backlight_softc {
 	uint64_t	period;
 	uint64_t	duty;
 	bool		enabled;
+	bool		regulator_enabled;
 };
 
-static int pwm_backlight_find_level_per_percent(struct pwm_backlight_softc *sc, int percent);
+static int pwm_backlight_find_level_per_percent(struct pwm_backlight_softc *sc,
+    int percent);
+static uint32_t pwm_backlight_level_to_percent(struct pwm_backlight_softc *sc,
+    uint32_t level);
 
 static struct ofw_compat_data compat_data[] = {
 	{ "pwm-backlight",	1 },
@@ -96,10 +101,19 @@ pwm_backlight_attach(device_t dev)
 {
 	struct pwm_backlight_softc *sc;
 	phandle_t node;
-	int rv;
+	u_int duty, period;
+	int i, rv;
 
 	sc = device_get_softc(dev);
 	node = ofw_bus_get_node(dev);
+	sc->cdev = NULL;
+	sc->channel = NULL;
+	sc->levels = NULL;
+	sc->nlevels = 0;
+	sc->max_level = 0;
+	sc->current_level = -1;
+	sc->enabled = false;
+	sc->regulator_enabled = false;
 
 	rv = pwm_get_by_ofw_propidx(dev, node, "pwms", 0, &sc->channel);
 	if (rv != 0) {
@@ -110,28 +124,47 @@ pwm_backlight_attach(device_t dev)
 	if (regulator_get_by_ofw_property(dev, 0, "power-supply",
 	    &sc->power_supply) != 0) {
 		device_printf(dev, "No power-supply property\n");
-		return (ENXIO);
+		goto fail_channel;
 	}
 
 	if (OF_hasprop(node, "brightness-levels")) {
+		if (sc->channel->period == 0) {
+			device_printf(dev, "PWM period is zero\n");
+			goto fail_levels;
+		}
 		sc->nlevels = OF_getencprop_alloc(node, "brightness-levels",
 		    (void **)&sc->levels);
-		if (sc->nlevels <= 0) {
+		if (sc->nlevels <= 0 ||
+		    sc->nlevels % sizeof(sc->levels[0]) != 0) {
 			device_printf(dev, "Cannot parse brightness levels\n");
-			return (ENXIO);
+			goto fail_levels;
 		}
-		sc->nlevels /= sizeof(uint32_t);
+		sc->nlevels /= sizeof(sc->levels[0]);
+		if (sc->nlevels > BACKLIGHTMAXLEVELS) {
+			device_printf(dev, "Too many brightness levels: %zd\n",
+			    sc->nlevels);
+			goto fail_levels;
+		}
+		for (i = 0; i < sc->nlevels; i++)
+			sc->max_level = MAX(sc->max_level, sc->levels[i]);
+		if (sc->max_level == 0) {
+			device_printf(dev, "Brightness levels are all zero\n");
+			goto fail_levels;
+		}
 
 		if (OF_getencprop(node, "default-brightness-level",
 		    &sc->default_level, sizeof(uint32_t)) <= 0) {
 			device_printf(dev, "No default-brightness-level while brightness-levels is specified\n");
-			return (ENXIO);
+			goto fail_levels;
 		} else {
-			if (sc->default_level > sc->nlevels) {
+			if (sc->default_level < 0 ||
+			    sc->default_level >= sc->nlevels) {
 				device_printf(dev, "default-brightness-level isn't present in brightness-levels range\n");
-				return (ENXIO);
+				goto fail_levels;
 			}
-			sc->channel->duty = sc->channel->period * sc->levels[sc->default_level] / 100;
+			sc->current_level = sc->default_level;
+			sc->channel->duty = sc->channel->period *
+			    sc->levels[sc->current_level] / sc->max_level;
 		}
 
 		if (bootverbose) {
@@ -141,10 +174,15 @@ pwm_backlight_attach(device_t dev)
 		}
 	} else {
 		/* Get the current backlight level */
-		PWMBUS_CHANNEL_GET_CONFIG(sc->channel->dev,
-		    sc->channel->channel,
-		    (unsigned int *)&sc->channel->period,
-		    (unsigned int *)&sc->channel->duty);
+		rv = PWMBUS_CHANNEL_GET_CONFIG(sc->channel->dev,
+		    sc->channel->channel, &period, &duty);
+		if (rv != 0 || period == 0) {
+			device_printf(dev,
+			    "Cannot get valid PWM configuration\n");
+			goto fail_levels;
+		}
+		sc->channel->period = period;
+		sc->channel->duty = duty;
 		if (sc->channel->duty > sc->channel->period)
 			sc->channel->duty = sc->channel->period;
 		if (bootverbose) {
@@ -153,20 +191,52 @@ pwm_backlight_attach(device_t dev)
 		}
 	}
 
-	regulator_enable(sc->power_supply);
+	rv = regulator_enable(sc->power_supply);
+	if (rv != 0) {
+		device_printf(dev, "Cannot enable power supply: %d\n", rv);
+		goto fail_levels;
+	}
+	sc->regulator_enabled = true;
 	sc->channel->enabled = true;
-	PWMBUS_CHANNEL_CONFIG(sc->channel->dev, sc->channel->channel,
+	rv = PWMBUS_CHANNEL_CONFIG(sc->channel->dev, sc->channel->channel,
 	    sc->channel->period, sc->channel->duty);
-	PWMBUS_CHANNEL_ENABLE(sc->channel->dev, sc->channel->channel,
+	if (rv != 0) {
+		device_printf(dev, "Cannot configure PWM channel: %d\n", rv);
+		goto fail_levels;
+	}
+	rv = PWMBUS_CHANNEL_ENABLE(sc->channel->dev, sc->channel->channel,
 	    sc->channel->enabled);
+	sc->enabled = true;
+	if (rv != 0) {
+		device_printf(dev, "Cannot enable PWM channel: %d\n", rv);
+		goto fail_levels;
+	}
 
-	sc->current_level = pwm_backlight_find_level_per_percent(sc,
-	    sc->channel->period / sc->channel->duty);
 	sc->cdev = backlight_register("pwm_backlight", dev);
-	if (sc->cdev == NULL)
+	if (sc->cdev == NULL) {
 		device_printf(dev, "Cannot register as a backlight\n");
+		goto fail_levels;
+	}
 
 	return (0);
+
+fail_levels:
+	if (sc->enabled) {
+		sc->channel->enabled = false;
+		PWMBUS_CHANNEL_ENABLE(sc->channel->dev,
+		    sc->channel->channel, false);
+		sc->enabled = false;
+	}
+	if (sc->regulator_enabled) {
+		regulator_disable(sc->power_supply);
+		sc->regulator_enabled = false;
+	}
+	if (sc->levels != NULL)
+		OF_prop_free(sc->levels);
+	regulator_release(sc->power_supply);
+fail_channel:
+	free(sc->channel, M_DEVBUF);
+	return (ENXIO);
 }
 
 static int
@@ -175,43 +245,60 @@ pwm_backlight_detach(device_t dev)
 	struct pwm_backlight_softc *sc;
 
 	sc = device_get_softc(dev);
+	if (sc->cdev != NULL)
+		backlight_destroy(sc->cdev);
+	if (sc->enabled) {
+		sc->channel->enabled = false;
+		PWMBUS_CHANNEL_ENABLE(sc->channel->dev,
+		    sc->channel->channel, false);
+		sc->enabled = false;
+	}
 	if (sc->nlevels > 0)
 		OF_prop_free(sc->levels);
-	regulator_disable(sc->power_supply);
-	backlight_destroy(sc->cdev);
+	if (sc->regulator_enabled) {
+		regulator_disable(sc->power_supply);
+		sc->regulator_enabled = false;
+	}
+	regulator_release(sc->power_supply);
+	free(sc->channel, M_DEVBUF);
 	return (0);
+}
+
+static uint32_t
+pwm_backlight_level_to_percent(struct pwm_backlight_softc *sc, uint32_t level)
+{
+
+	return ((uint64_t)level * 100 / sc->max_level);
 }
 
 static int
 pwm_backlight_find_level_per_percent(struct pwm_backlight_softc *sc, int percent)
 {
-	int i;
-	int diff;
+	int best, best_diff, diff, i;
 
-	if (percent < 0 || percent > 100)
+	if (percent < 0 || percent > 100 || sc->nlevels <= 0 ||
+	    sc->max_level == 0)
 		return (-1);
 
-	for (i = 0, diff = 0; i < sc->nlevels; i++) {
-		if (sc->levels[i] == percent)
-			return (i);
-		else if (sc->levels[i] < percent)
-			diff = percent - sc->levels[i];
-		else {
-			if (diff < abs((percent - sc->levels[i])))
-				return (i - 1);
-			else
-				return (i);
+	best = 0;
+	best_diff = abs((int)pwm_backlight_level_to_percent(sc,
+	    sc->levels[0]) - percent);
+	for (i = 1; i < sc->nlevels; i++) {
+		diff = abs((int)pwm_backlight_level_to_percent(sc,
+		    sc->levels[i]) - percent);
+		if (diff < best_diff) {
+			best = i;
+			best_diff = diff;
 		}
 	}
 
-	return (-1);
+	return (best);
 }
 
 static int
 pwm_backlight_update_status(device_t dev, struct backlight_props *props)
 {
 	struct pwm_backlight_softc *sc;
-	int reg_status;
 	int error;
 
 	sc = device_get_softc(dev);
@@ -223,9 +310,9 @@ pwm_backlight_update_status(device_t dev, struct backlight_props *props)
 			return (ERANGE);
 		sc->current_level = error;
 		sc->channel->duty = sc->channel->period *
-			sc->levels[sc->current_level] / 100;
+			sc->levels[sc->current_level] / sc->max_level;
 	} else {
-		if (props->brightness > 100 || props->brightness < 0)
+		if (props->brightness > 100)
 			return (ERANGE);
 		sc->channel->duty = sc->channel->period *
 			props->brightness / 100;
@@ -235,18 +322,16 @@ pwm_backlight_update_status(device_t dev, struct backlight_props *props)
 	    sc->channel->period, sc->channel->duty);
 	PWMBUS_CHANNEL_ENABLE(sc->channel->dev, sc->channel->channel,
 	    sc->channel->enabled);
-	error = regulator_status(sc->power_supply, &reg_status);
-	if (error != 0)
-		device_printf(dev,
-		    "Cannot get power-supply status: %d\n", error);
-	else {
-		if (props->brightness > 0) {
-			if (reg_status != REGULATOR_STATUS_ENABLED)
-				regulator_enable(sc->power_supply);
-		} else {
-			if (reg_status == REGULATOR_STATUS_ENABLED)
-				regulator_disable(sc->power_supply);
-		}
+	if (props->brightness > 0 && !sc->regulator_enabled) {
+		error = regulator_enable(sc->power_supply);
+		if (error != 0)
+			return (error);
+		sc->regulator_enabled = true;
+	} else if (props->brightness == 0 && sc->regulator_enabled) {
+		error = regulator_disable(sc->power_supply);
+		if (error != 0)
+			return (error);
+		sc->regulator_enabled = false;
 	}
 
 	return (0);
@@ -261,11 +346,18 @@ pwm_backlight_get_status(device_t dev, struct backlight_props *props)
 	sc = device_get_softc(dev);
 
 	if (sc->nlevels != 0) {
-		props->brightness = sc->levels[sc->current_level];
+		if (sc->current_level < 0 ||
+		    sc->current_level >= sc->nlevels || sc->max_level == 0)
+			return (ERANGE);
+		props->brightness = pwm_backlight_level_to_percent(sc,
+		    sc->levels[sc->current_level]);
 		props->nlevels = sc->nlevels;
 		for (i = 0; i < sc->nlevels; i++)
-			props->levels[i] = sc->levels[i];
+			props->levels[i] = pwm_backlight_level_to_percent(sc,
+			    sc->levels[i]);
 	} else {
+		if (sc->channel->period == 0)
+			return (ERANGE);
 		props->brightness = sc->channel->duty * 100 / sc->channel->period;
 		props->nlevels = 0;
 	}

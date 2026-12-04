@@ -2377,8 +2377,13 @@ linux_backlight_get_status(device_t dev, struct backlight_props *props)
 	linux_set_current(curthread);
 	pdev = device_get_softc(dev);
 
-	props->brightness = pdev->dev.bd->props.brightness;
-	props->brightness = props->brightness * 100 / pdev->dev.bd->props.max_brightness;
+	if (pdev->dev.bd->props.max_brightness <= 0 ||
+	    pdev->dev.bd->props.brightness < 0 ||
+	    pdev->dev.bd->props.brightness >
+	    pdev->dev.bd->props.max_brightness)
+		return (ERANGE);
+	props->brightness = (uint64_t)pdev->dev.bd->props.brightness * 100 /
+	    pdev->dev.bd->props.max_brightness;
 	props->nlevels = 0;
 
 	return (0);
@@ -2405,8 +2410,12 @@ linux_backlight_update_status(device_t dev, struct backlight_props *props)
 	linux_set_current(curthread);
 	pdev = device_get_softc(dev);
 
-	pdev->dev.bd->props.brightness = pdev->dev.bd->props.max_brightness *
-		props->brightness / 100;
+	if (props->brightness > 100 ||
+	    pdev->dev.bd->props.max_brightness <= 0)
+		return (ERANGE);
+	pdev->dev.bd->props.brightness =
+	    (int)((uint64_t)pdev->dev.bd->props.max_brightness *
+	    props->brightness / 100);
 	pdev->dev.bd->props.power = props->brightness == 0 ?
 		4/* FB_BLANK_POWERDOWN */ : 0/* FB_BLANK_UNBLANK */;
 	return (pdev->dev.bd->ops->update_status(pdev->dev.bd));
