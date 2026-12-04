@@ -291,6 +291,7 @@ hfi_cpu_probe(void *arg)
 	struct hfi_cpu *hc;
 	uint32_t edx;
 	u_int cpu;
+	bool supported;
 
 	cpu = PCPU_GET(cpuid);
 	if (cpu >= MAXCPU)
@@ -299,11 +300,11 @@ hfi_cpu_probe(void *arg)
 	hc->hc_pkg = -1;
 	hc->hc_index = -1;
 	hc->hc_pkgid = hfi_cpuid_package();
-	if (!hfi_cpuid_supported(&edx)) {
-		hc->hc_edx = edx;
-		return;
-	}
+	edx = 0;	/* hfi_cpuid_supported() may return before setting it. */
+	supported = hfi_cpuid_supported(&edx);
 	hc->hc_edx = edx;
+	if (!supported)
+		return;
 	if (HFI_EDX_INDEX(edx) < sc->sc_nrows)
 		hc->hc_index = HFI_EDX_INDEX(edx);
 }
@@ -462,7 +463,14 @@ hfi_pkg_snapshot(struct hfi_pkg *pkg)
 				break;
 			ts = ts2;
 		}
-		pkg->hp_timestamp = ts;
+		/*
+		 * If every copy raced a table write the shadow may be torn.
+		 * Still use it (the scores are hints), but do not record the
+		 * timestamp, so that the next snapshot copies the table again
+		 * instead of keeping the torn copy until the next update.
+		 */
+		if (tries < 3)
+			pkg->hp_timestamp = ts;
 		pkg->hp_updates++;
 		changed = true;
 	}
