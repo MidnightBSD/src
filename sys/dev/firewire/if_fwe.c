@@ -515,6 +515,14 @@ fwe_as_output(struct fwe_softc *fwe, struct ifnet *ifp)
 
 		/* keep ip packet alignment for alpha */
 		M_PREPEND(m, ETHER_ALIGN, M_NOWAIT);
+		if (m == NULL) {
+			/* M_PREPEND freed the chain */
+			if_inc_counter(ifp, IFCOUNTER_OERRORS, 1);
+			FWE_LOCK(fwe);
+			STAILQ_INSERT_HEAD(&fwe->xferlist, xfer, link);
+			FWE_UNLOCK(fwe);
+			continue;
+		}
 		fp = &xfer->send.hdr;
 		*(uint32_t *)&xfer->send.hdr = *(int32_t *)&fwe->pkt_hdr;
 		fp->mode.stream.len = m->m_pkthdr.len;
@@ -562,15 +570,27 @@ fwe_as_input(struct fw_xferq *xferq)
 		m = sxfer->mbuf;
 
 		/* insert new rbuf */
-		sxfer->mbuf = m0 = m_getcl(M_NOWAIT, MT_DATA, M_PKTHDR);
-		if (m0 != NULL) {
-			m0->m_len = m0->m_pkthdr.len = m0->m_ext.ext_size;
+		m0 = m_getcl(M_NOWAIT, MT_DATA, M_PKTHDR);
+		if (m0 == NULL) {
+			/*
+			 * Keep the old buffer in the slot and drop the
+			 * packet, so the slot is not lost.
+			 */
 			STAILQ_INSERT_TAIL(&xferq->stfree, sxfer, link);
-		} else
-			printf("%s: m_getcl failed\n", __FUNCTION__);
+			if_inc_counter(ifp, IFCOUNTER_IQDROPS, 1);
+			continue;
+		}
+		sxfer->mbuf = m0;
+		m0->m_len = m0->m_pkthdr.len = m0->m_ext.ext_size;
+		STAILQ_INSERT_TAIL(&xferq->stfree, sxfer, link);
 
+		/*
+		 * The length is the sender's; it must fit in the cluster
+		 * the packet was received into.
+		 */
 		if (sxfer->resp != 0 || fp->mode.stream.len <
-		    ETHER_ALIGN + sizeof(struct ether_header)) {
+		    ETHER_ALIGN + sizeof(struct ether_header) ||
+		    fp->mode.stream.len > m->m_ext.ext_size - HDR_LEN) {
 			m_freem(m);
 			if_inc_counter(ifp, IFCOUNTER_IERRORS, 1);
 			continue;
