@@ -5,9 +5,14 @@ Updating Information for MidnightBSD users.
 	CVE-2026-6244, CVE-2026-0799 in the userland BPF interpreter.
 	A crafted BPF program passed to pcap_offline_filter(3) or
 	bpf_filter() could loop forever, abort the program, divide by
-	zero, or read and write out of bounds.  Programs compiled by
-	libpcap itself are not affected; applications that run filter
-	programs from untrusted sources are.  Rebuild and install world,
+	zero, or read and write out of bounds.  The endless loop
+	(CVE-2026-6554) was also reachable from the network: filters
+	using "protochain" run in the userland interpreter, and a
+	crafted IPv4 or IPv6 packet carrying AH (for IPv6, even a valid
+	one with two AH headers) made tcpdump(8) or any other program
+	capturing with such a filter hang.  A follow-up fix
+	makes "protochain" skip AH headers correctly, so these packets
+	are now matched as they should be.  Rebuild and install world,
 	then restart programs that use libpcap.
 	The rpcap fixes in this release (CVE-2026-18313, CVE-2026-18238)
 	do not apply: remote capture is not built.
