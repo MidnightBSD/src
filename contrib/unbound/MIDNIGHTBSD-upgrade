@@ -96,6 +96,7 @@ Local patches applied on top of upstream (the same as FreeBSD's):
   conflicting hunk; do not take the whole file from upstream.
 
 Notes:
-  - usr.sbin/unbound/config.h is not used (lib/libunbound comes first in
-    the include path).
+  - lib/libunbound/config.h is the only config.h.  usr.sbin/unbound
+    programs find it through -I${LIBUNBOUNDDIR}; do not add another copy
+    under usr.sbin/unbound.
   - usr.sbin/unbound/Makefile.inc sets MK_WERROR=no.
