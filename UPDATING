@@ -39,6 +39,11 @@ Updating Information for MidnightBSD users.
 	release.  Rebuild and install world, then restart programs that
 	parse XML.
 
+	backlight(9): validate PWM firmware tables and ioctl brightness values.
+	This prevents out-of-bounds kernel accesses and divide-by-zero faults
+	from malformed device-tree data.  Rebuild and install the kernel, then
+	reboot.
+
 20261202:
 	intel_rapl: restrict energy_uj and power_mw reads to callers with
 	system PMC privilege to mitigate the RAPL power side channel
