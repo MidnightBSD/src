@@ -60,6 +60,11 @@
 
 #define	FWNODE_INVAL 0xffff
 
+/* Limits for the iso buffers set up with FW_SSTBUF. */
+#define	FWDEV_MAXPSIZE		(0x10000 - sizeof(uint32_t))
+#define	FWDEV_MAXPACKETS	0x10000
+#define	FWDEV_MAXBUF		(64 * 1024 * 1024)
+
 static	d_open_t	fw_open;
 static	d_close_t	fw_close;
 static	d_ioctl_t	fw_ioctl;
@@ -99,6 +104,19 @@ fwdev_allocbuf(struct firewire_comm *fc, struct fw_xferq *q,
 
 	if (q->flag & (FWXFERQ_RUNNING | FWXFERQ_EXTBUF))
 		return (EBUSY);
+
+	/*
+	 * The geometry comes from FW_SSTBUF unchecked.  Zero counts or
+	 * sizes break the DMA setup, and the products below must not
+	 * overflow.
+	 */
+	if (b->nchunk == 0 || b->npacket == 0 ||
+	    b->psize < sizeof(uint32_t) || b->psize > FWDEV_MAXPSIZE)
+		return (EINVAL);
+	if ((uint64_t)b->nchunk * b->npacket > FWDEV_MAXPACKETS ||
+	    (uint64_t)b->nchunk * b->npacket * roundup2(b->psize,
+	    sizeof(uint32_t)) > FWDEV_MAXBUF)
+		return (EINVAL);
 
 	q->bulkxfer = malloc(sizeof(struct fw_bulkxfer) * b->nchunk,
 	    M_FW, M_WAITOK);
@@ -217,6 +235,15 @@ fw_close(struct cdev *dev, int flags, int fmt, fw_proc *td)
 		fw_xferlist_remove(&fwb->xferlist);
 		free(fwb, M_FW);
 	}
+	/* free received packets nobody read */
+	FW_GLOCK(fc);
+	while ((xfer = STAILQ_FIRST(&d->rq)) != NULL) {
+		STAILQ_REMOVE_HEAD(&d->rq, link);
+		FW_GUNLOCK(fc);
+		fw_xfer_free_buf(xfer);
+		FW_GLOCK(fc);
+	}
+	FW_GUNLOCK(fc);
 	if (d->ir != NULL) {
 		struct fw_xferq *ir = d->ir;
 
@@ -297,8 +324,16 @@ fw_read_async(struct fw_drv1 *d, struct uio *uio, int ioflag)
 	err = uiomove(xfer->recv.payload, xfer->recv.pay_len, uio);
 
 out:
-	/* recycle this xfer */
+	/*
+	 * Responses to fw_write_async() have no bind; they belong to us
+	 * now.  Everything else goes back to its bind's list.
+	 */
 	fwb = (struct fw_bind *)xfer->sc;
+	if (fwb == NULL) {
+		fw_xfer_free_buf(xfer);
+		return (err);
+	}
+	/* recycle this xfer */
 	fw_xfer_unload(xfer);
 	xfer->recv.pay_len = PAGE_SIZE;
 	FW_GLOCK(xfer->fc);
@@ -317,6 +352,7 @@ fw_read(struct cdev *dev, struct uio *uio, int ioflag)
 	struct fw_xferq *ir;
 	struct firewire_comm *fc;
 	int err = 0, s, slept = 0;
+	u_int len;
 	struct fw_pkt *fp;
 
 	if (DEV_FWMEM(dev))
@@ -364,12 +400,14 @@ readloop:
 		    ir->stproc->poffset + ir->queued);
 		if (fc->irx_post != NULL)
 			fc->irx_post(fc, fp->mode.ld);
-		if (fp->mode.stream.len == 0) {
+		len = fp->mode.stream.len;
+		if (len == 0) {
 			err = EIO;
 			return err;
 		}
-		err = uiomove((caddr_t)fp,
-			fp->mode.stream.len + sizeof(uint32_t), uio);
+		/* The length is the sender's; don't read past the slot. */
+		err = uiomove((caddr_t)fp, MIN(len + sizeof(uint32_t),
+		    ir->psize), uio);
 		ir->queued++;
 		if (ir->queued >= ir->bnpacket) {
 			s = splfw();
@@ -439,7 +477,7 @@ fw_write_async(struct fw_drv1 *d, struct uio *uio, int ioflag)
 	}
 
 out:
-	fw_xfer_free(xfer);
+	fw_xfer_free_buf(xfer);
 	return (err);
 }
 
@@ -448,6 +486,7 @@ fw_write(struct cdev *dev, struct uio *uio, int ioflag)
 {
 	int err = 0;
 	int s, slept = 0;
+	u_int len;
 	struct fw_drv1 *d;
 	struct fw_pkt *fp;
 	struct firewire_comm *fc;
@@ -495,8 +534,17 @@ isoloop:
 	fp = (struct fw_pkt *)fwdma_v_addr(it->buf,
 			it->stproc->poffset + it->queued);
 	err = uiomove((caddr_t)fp, sizeof(struct fw_isohdr), uio);
-	err = uiomove((caddr_t)fp->mode.stream.payload,
-				fp->mode.stream.len, uio);
+	if (err)
+		return (err);
+	/*
+	 * The payload length is the caller's; it must fit in the slot.
+	 * Read it once: the slot is in shared memory that another
+	 * writer on this descriptor can change under us.
+	 */
+	len = fp->mode.stream.len;
+	if (len > it->psize - sizeof(struct fw_isohdr))
+		return (EINVAL);
+	err = uiomove((caddr_t)fp->mode.stream.payload, len, uio);
 	it->queued++;
 	if (it->queued >= it->bnpacket) {
 		s = splfw();
@@ -543,7 +591,8 @@ fw_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int flag, fw_proc *td)
 	struct fw_device *fwdev;
 	struct fw_bind *fwb;
 	struct fw_xferq *ir, *it;
-	struct fw_xfer *xfer;
+	struct fw_xfer *xfer, *txfer;
+	struct fw_xferlist rmq;
 	struct fw_pkt *fp;
 	struct fw_devinfo *devinfo;
 	void *ptr;
@@ -641,10 +690,14 @@ fw_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int flag, fw_proc *td)
 	{
 		struct tcode_info *tinfo;
 		int pay_len = 0;
+		/* room for header and payload in the ioctl buffer */
+		const int asycap = sizeof(asyreq->pkt) + sizeof(asyreq->data);
 
 		fp = &asyreq->pkt;
 		tinfo = &fc->tcode[fp->mode.hdr.tcode];
 
+		if (asyreq->req.len > asycap)
+			return (EINVAL);
 		if ((tinfo->flag & FWTI_BLOCK_ASY) != 0)
 			pay_len = MAX(0, asyreq->req.len - tinfo->hdr_len);
 
@@ -697,7 +750,9 @@ fw_ioctl(struct cdev *dev, u_long cmd, caddr_t data, int flag, fw_proc *td)
 		if (xfer->recv.hdr.mode.hdr.tcode == FWTCODE_RRESB ||
 		    xfer->recv.hdr.mode.hdr.tcode == FWTCODE_LRES) {
 			pay_len = xfer->recv.pay_len;
-			if (asyreq->req.len >= xfer->recv.pay_len + tinfo->hdr_len) {
+			if (asyreq->req.len >=
+			    xfer->recv.pay_len + tinfo->hdr_len &&
+			    xfer->recv.pay_len + tinfo->hdr_len <= asycap) {
 				asyreq->req.len = xfer->recv.pay_len +
 				    tinfo->hdr_len;
 			} else {
@@ -719,13 +774,25 @@ out:
 	case FW_CBINDADDR:
 		fwb = fw_bindlookup(fc,
 				bindreq->start.hi, bindreq->start.lo);
-		if (fwb == NULL) {
+		/* The bind list is per bus; only remove our own binds. */
+		if (fwb == NULL || fwb->sc != d) {
 			err = EINVAL;
 			break;
 		}
 		fw_bindremove(fc, fwb);
 		STAILQ_REMOVE(&d->binds, fwb, fw_bind, chlist);
 		fw_xferlist_remove(&fwb->xferlist);
+		/* Received packets still queued for read point at fwb. */
+		STAILQ_INIT(&rmq);
+		FW_GLOCK(fc);
+		STAILQ_FOREACH_SAFE(xfer, &d->rq, link, txfer) {
+			if (xfer->sc != (caddr_t)fwb)
+				continue;
+			STAILQ_REMOVE(&d->rq, xfer, fw_xfer, link);
+			STAILQ_INSERT_TAIL(&rmq, xfer, link);
+		}
+		FW_GUNLOCK(fc);
+		fw_xferlist_remove(&rmq);
 		free(fwb, M_FW);
 		break;
 	case FW_SBINDADDR:
@@ -737,6 +804,13 @@ out:
 			err = EINVAL;
 			break;
 		}
+		/* stay within the 48-bit bus address space */
+		if (bindreq->len > (1ULL << 48) -
+		    (((u_int64_t)bindreq->start.hi << 32) |
+		    bindreq->start.lo)) {
+			err = EINVAL;
+			break;
+		}
 		fwb = malloc(sizeof(struct fw_bind), M_FW, M_WAITOK);
 		fwb->start = ((u_int64_t)bindreq->start.hi << 32) |
 		    bindreq->start.lo;
@@ -744,6 +818,8 @@ out:
 		fwb->sc = d;
 		STAILQ_INIT(&fwb->xferlist);
 		err = fw_bindadd(fc, fwb);
+		if (err != 0)
+			free(fwb, M_FW);
 		if (err == 0) {
 			fw_xferlist_add(&fwb->xferlist, M_FWXFER,
 			    /* XXX */
@@ -799,7 +875,8 @@ out:
 			if (fwdev->rommax < CSRROMOFF)
 				len = 0;
 			else
-				len = fwdev->rommax - CSRROMOFF + 4;
+				len = MIN(fwdev->rommax - CSRROMOFF + 4,
+				    (int)sizeof(fwdev->csrrom));
 		}
 		if (crom_buf->len < len)
 			len = crom_buf->len;
@@ -819,6 +896,7 @@ out:
 int
 fw_poll(struct cdev *dev, int events, fw_proc *td)
 {
+	struct fw_drv1 *d;
 	struct fw_xferq *ir;
 	int revents;
 	int tmp;
@@ -829,6 +907,18 @@ fw_poll(struct cdev *dev, int events, fw_proc *td)
 	ir = ((struct fw_drv1 *)dev->si_drv1)->ir;
 	revents = 0;
 	tmp = POLLIN | POLLRDNORM;
+	if (ir == NULL) {
+		/*
+		 * No iso receive channel yet (FW_SRSTREAM).  There is no
+		 * selinfo to record on, so report only what is known now.
+		 */
+		d = dev->si_drv1;
+		FW_GLOCK(d->fc);
+		if ((events & tmp) && !STAILQ_EMPTY(&d->rq))
+			revents |= tmp;
+		FW_GUNLOCK(d->fc);
+		return (revents | (events & (POLLOUT | POLLWRNORM)));
+	}
 	if (events & tmp) {
 		if (STAILQ_FIRST(&ir->q) != NULL)
 			revents |= tmp;

@@ -1127,6 +1127,13 @@ sbp_targ_fetch_pt(struct orb_info *orbi)
 	 * backend device.
 	 */
 	if (orbi->page_table == NULL) {
+		/*
+		 * data_size is the initiator's; the table is fetched with a
+		 * single block read whose length field is 16 bits.
+		 */
+		if (orbi->orb4.data_size == 0 || orbi->orb4.data_size >
+		    0xffff / sizeof(struct unrestricted_page_table_fmt))
+			goto error;
 		orbi->page_table = malloc(orbi->orb4.data_size*
 					  sizeof(struct unrestricted_page_table_fmt),
 					  M_SBP_TARG, M_NOWAIT|M_ZERO);
@@ -1614,9 +1621,9 @@ sbp_targ_mgm_handler(struct fw_xfer *xfer)
 			exclusive = 1;
 
 		lun = orb4->id;
-		lstate = orbi->sc->lstate[lun];
+		lstate = (lun < MAX_LUN) ? orbi->sc->lstate[lun] : NULL;
 
-		if (lun >= MAX_LUN || lstate == NULL ||
+		if (lstate == NULL ||
 		    (exclusive &&
 		    STAILQ_FIRST(&lstate->logins) != NULL &&
 		    STAILQ_FIRST(&lstate->logins)->fwdev != orbi->fwdev)
@@ -1656,7 +1663,9 @@ sbp_targ_mgm_handler(struct fw_xfer *xfer)
 		break;
 	}
 	case ORB_FUN_RCN:
-		login = orbi->sc->logins[orb4->id];
+		/* The login id comes from the initiator. */
+		login = (orb4->id < MAX_LOGINS) ?
+		    orbi->sc->logins[orb4->id] : NULL;
 		if (login != NULL && login->fwdev == orbi->fwdev) {
 			login->flags &= ~F_HOLD;
 			callout_stop(&login->hold_callout);
@@ -1670,9 +1679,12 @@ sbp_targ_mgm_handler(struct fw_xfer *xfer)
 		}
 		break;
 	case ORB_FUN_LGO:
-		login = orbi->sc->logins[orb4->id];
-		if (login->fwdev != orbi->fwdev) {
+		login = (orb4->id < MAX_LOGINS) ?
+		    orbi->sc->logins[orb4->id] : NULL;
+		if (login == NULL || login->fwdev != orbi->fwdev) {
 			printf("%s: wrong initiator\n", __func__);
+			orbi->status.dead = 1;
+			orbi->status.status = STATUS_ACCESS_DENY;
 			break;
 		}
 		sbp_targ_dealloc_login(login);

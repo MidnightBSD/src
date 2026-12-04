@@ -83,7 +83,6 @@ static MALLOC_DEFINE(M_FWMEM, "fwmem", "fwmem/FireWire");
 struct fwmem_softc {
 	struct fw_eui64 eui;
 	struct firewire_softc *sc;
-	int refcount;
 };
 
 static struct fw_xfer *
@@ -275,28 +274,27 @@ fwmem_open(struct cdev *dev, int flags, int fmt, fw_proc *td)
 	if (sc == NULL)
 		return (ENXIO);
 
+	/*
+	 * Set up the softc before taking the lock, and publish it only
+	 * when it is complete, so that a concurrent open never sees a
+	 * half-made one.  The cdev has no D_TRACKCLOSE, so fwmem_close()
+	 * runs once, on the last close, and frees it.
+	 */
+	fms = malloc(sizeof(struct fwmem_softc), M_FWMEM, M_WAITOK);
+	bcopy(&fwmem_eui64, &fms->eui, sizeof(struct fw_eui64));
+	fms->sc = sc;
+
 	FW_GLOCK(sc->fc);
 	if (dev->si_drv1 != NULL) {
-		if ((flags & FWRITE) != 0) {
-			FW_GUNLOCK(sc->fc);
+		FW_GUNLOCK(sc->fc);
+		free(fms, M_FWMEM);
+		if ((flags & FWRITE) != 0)
 			return (EBUSY);
-		}
-		FW_GUNLOCK(sc->fc);
-		fms = dev->si_drv1;
-		fms->refcount++;
-	} else {
-		dev->si_drv1 = (void *)-1;
-		FW_GUNLOCK(sc->fc);
-		dev->si_drv1 = malloc(sizeof(struct fwmem_softc),
-		    M_FWMEM, M_WAITOK);
-		dev->si_iosize_max = DFLTPHYS;
-		fms = dev->si_drv1;
-		bcopy(&fwmem_eui64, &fms->eui, sizeof(struct fw_eui64));
-		fms->sc = sc;
-		fms->refcount = 1;
+		return (0);
 	}
-	if (fwmem_debug)
-		printf("%s: refcount=%d\n", __func__, fms->refcount);
+	dev->si_iosize_max = DFLTPHYS;
+	dev->si_drv1 = fms;
+	FW_GUNLOCK(sc->fc);
 
 	return (0);
 }
@@ -307,16 +305,13 @@ fwmem_close (struct cdev *dev, int flags, int fmt, fw_proc *td)
 	struct fwmem_softc *fms;
 
 	fms = dev->si_drv1;
+	if (fms == NULL)
+		return (0);
 
 	FW_GLOCK(fms->sc->fc);
-	fms->refcount--;
+	dev->si_drv1 = NULL;
 	FW_GUNLOCK(fms->sc->fc);
-	if (fwmem_debug)
-		printf("%s: refcount=%d\n", __func__, fms->refcount);
-	if (fms->refcount < 1) {
-		free(dev->si_drv1, M_FWMEM);
-		dev->si_drv1 = NULL;
-	}
+	free(fms, M_FWMEM);
 
 	return (0);
 }

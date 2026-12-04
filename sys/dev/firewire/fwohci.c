@@ -47,6 +47,7 @@
 #include <sys/conf.h>
 #include <sys/endian.h>
 #include <sys/kdb.h>
+#include <sys/priv.h>
 
 #include <machine/bus.h>
 #include <machine/md_var.h>
@@ -366,10 +367,25 @@ fwohci_ioctl (struct cdev *dev, u_long cmd, caddr_t data, int flag, fw_proc *td)
 	if (!data)
 		return (EINVAL);
 
+	/*
+	 * Writing controller registers can point DMA anywhere in physical
+	 * memory, and DUMPDMA walks the descriptor lists.  The device node
+	 * is group operator; require driver privilege for these.
+	 */
+	switch (cmd) {
+	case FWOHCI_WRREG:
+	case FWOHCI_WRPHYREG:
+	case DUMPDMA:
+		err = priv_check(td, PRIV_DRIVER);
+		if (err != 0)
+			return (err);
+		break;
+	}
+
 	switch (cmd) {
 	case FWOHCI_WRREG:
 #define OHCI_MAX_REG 0x800
-		if (reg->addr <= OHCI_MAX_REG) {
+		if (reg->addr < OHCI_MAX_REG && (reg->addr & 3) == 0) {
 			OWRITE(fc, reg->addr, reg->data);
 			reg->data = OREAD(fc, reg->addr);
 		} else {
@@ -377,7 +393,7 @@ fwohci_ioctl (struct cdev *dev, u_long cmd, caddr_t data, int flag, fw_proc *td)
 		}
 		break;
 	case FWOHCI_RDREG:
-		if (reg->addr <= OHCI_MAX_REG) {
+		if (reg->addr < OHCI_MAX_REG && (reg->addr & 3) == 0) {
 			reg->data = OREAD(fc, reg->addr);
 		} else {
 			err = EINVAL;
@@ -385,7 +401,7 @@ fwohci_ioctl (struct cdev *dev, u_long cmd, caddr_t data, int flag, fw_proc *td)
 		break;
 /* Read DMA descriptors for debug  */
 	case DUMPDMA:
-		if (*dmach <= OHCI_MAX_DMA_CH) {
+		if (*dmach < OHCI_MAX_DMA_CH) {
 			dump_dma(fc, *dmach);
 			dump_db(fc, *dmach);
 		} else {
