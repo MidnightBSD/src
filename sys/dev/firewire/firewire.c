@@ -750,6 +750,8 @@ fw_busreset(struct firewire_comm *fc, uint32_t new_status)
 	 */
 #define FW_MAX_GENERATION 0xF
 	newrom = malloc(CROMSIZE, M_FW, M_NOWAIT | M_ZERO);
+	if (newrom == NULL)
+		return;		/* compare again on the next bus reset */
 	src = &fc->crom_src_buf->src;
 	crom_load(src, newrom, CROMSIZE);
 	if (bcmp(newrom, fc->config_rom, CROMSIZE) != 0) {
@@ -1458,13 +1460,39 @@ fw_explore_read_quads(struct fw_device *fwdev, int offset,
 }
 
 
+/*
+ * Limits for walking a remote node's Config ROM.  Directories reference
+ * each other by offset, so a crafted ROM could otherwise nest deeply
+ * enough to overflow the kernel stack, or make us read the same blocks
+ * over and over.
+ */
+#define	FW_EXPLORE_MAXDEPTH	8
+#define	FW_EXPLORE_NQUADS	(CSRROMSIZE / sizeof(uint32_t))
+
 static int
-fw_explore_csrblock(struct fw_device *fwdev, int offset, int recur)
+fw_explore_csrblock(struct fw_device *fwdev, int offset, int recur,
+    int depth, uint32_t *seen)
 {
-	int err, i, off;
+	int err, i, off, q;
 	struct csrdirectory *dir;
 	struct csrreg *reg;
 
+	/*
+	 * The directory header and every entry it announces must fit in
+	 * csrrom[]; crc_len comes from the remote node.
+	 */
+	if (offset < 0 || offset > CSRROMSIZE - (int)sizeof(uint32_t)) {
+		printf("%s: invalid offset %d\n", __func__, offset);
+		return (-1);
+	}
+	if (depth > FW_EXPLORE_MAXDEPTH) {
+		printf("%s: directories nested too deeply\n", __func__);
+		return (-1);
+	}
+	q = offset / sizeof(uint32_t);
+	if (seen[q / 32] & (1U << (q % 32)))
+		return (0);
+	seen[q / 32] |= 1U << (q % 32);
 	dir = (struct csrdirectory *)&fwdev->csrrom[offset / sizeof(uint32_t)];
 	err = fw_explore_read_quads(fwdev, CSRROMOFF + offset,
 	    (uint32_t *)dir, 1);
@@ -1472,6 +1500,11 @@ fw_explore_csrblock(struct fw_device *fwdev, int offset, int recur)
 		return (-1);
 
 	offset += sizeof(uint32_t);
+	if (dir->crc_len > (CSRROMSIZE - offset) / sizeof(uint32_t)) {
+		printf("%s: invalid length %d at offset %d\n", __func__,
+		    dir->crc_len, offset);
+		return (-1);
+	}
 	reg = (struct csrreg *)&fwdev->csrrom[offset / sizeof(uint32_t)];
 	err = fw_explore_read_quads(fwdev, CSRROMOFF + offset,
 	    (uint32_t *)reg, dir->crc_len);
@@ -1496,11 +1529,11 @@ fw_explore_csrblock(struct fw_device *fwdev, int offset, int recur)
 			continue;
 
 		off = offset + reg[i].val * sizeof(uint32_t);
-		if (off > CROMSIZE) {
+		if (off >= CROMSIZE) {
 			printf("%s: invalid offset %d\n", __FUNCTION__, off);
 			return (-1);
 		}
-		err = fw_explore_csrblock(fwdev, off, recur);
+		err = fw_explore_csrblock(fwdev, off, recur, depth + 1, seen);
 		if (err)
 			return (-1);
 	}
@@ -1517,6 +1550,7 @@ fw_explore_node(struct fw_device *dfwdev)
 	struct bus_info *binfo;
 	int err, node;
 	uint32_t speed_test = 0;
+	uint32_t seen[howmany(FW_EXPLORE_NQUADS, 32)];
 
 	fc = dfwdev->fc;
 	csr = dfwdev->csrrom;
@@ -1644,7 +1678,8 @@ fw_explore_node(struct fw_device *dfwdev)
 	bcopy(&csr[0], &fwdev->csrrom[0], sizeof(uint32_t) * 5);
 	fwdev->rommax = CSRROMOFF + sizeof(uint32_t) * 4;
 
-	err = fw_explore_csrblock(fwdev, 0x14, 1); /* root directory */
+	bzero(seen, sizeof(seen));
+	err = fw_explore_csrblock(fwdev, 0x14, 1, 0, seen); /* root directory */
 
 	if (err) {
 		if (firewire_debug)
@@ -2284,7 +2319,7 @@ fw_bmr(struct firewire_comm *fc)
 
 	/* Check to see if the current root node is cycle master capable */
 	self_id = fw_find_self_id(fc, fc->max_node);
-	if (fc->max_node > 0) {
+	if (fc->max_node > 0 && self_id != NULL) {
 		/* XXX check cmc bit of businfo block rather than contender */
 		if (self_id->p0.link_active && self_id->p0.contender)
 			cmstr = fc->max_node;

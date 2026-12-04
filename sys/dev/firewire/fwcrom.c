@@ -72,7 +72,12 @@ crom_init_context(struct crom_context *cc, uint32_t *p)
 	struct csrhdr *hdr;
 
 	hdr = (struct csrhdr *)p;
-	if (hdr->info_len <= 1) {
+	/*
+	 * CROM_END assumes the root directory follows a 4-quadlet bus
+	 * info block, as it does on IEEE 1394; a larger info_len from
+	 * the remote node would move it past the end of the ROM buffer.
+	 */
+	if (hdr->info_len <= 1 || hdr->info_len > 4) {
 		/* minimum or invalid ROM */
 		cc->depth = -1;
 		return;
@@ -108,8 +113,15 @@ crom_next(struct crom_context *cc)
 		return;
 	reg = crom_get(cc);
 	if ((reg->key & CSRTYPE_MASK) == CSRTYPE_D) {
-		if (cc->depth >= CROM_MAX_DEPTH) {
+		if (cc->depth >= CROM_MAX_DEPTH - 1) {
 			printf("crom_next: too deep\n");
+			goto again;
+		}
+		/* the offset is the remote node's; the header must fit */
+		if ((vm_offset_t)reg > CROM_END(cc) - (sizeof(uint32_t) - 1) ||
+		    reg->val > (CROM_END(cc) - (vm_offset_t)reg -
+		    (sizeof(uint32_t) - 1)) / sizeof(uint32_t)) {
+			printf("crom_next: bound check failed\n");
 			goto again;
 		}
 		cc->depth++;
