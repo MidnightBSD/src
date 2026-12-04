@@ -6407,8 +6407,8 @@ gen_protochain(compiler_state_t *cstate, bpf_u_int32 v, int proto)
 
 	/*
 	 * in short,
-	 * A = P[X];
-	 * X = X + (P[X + 1] + 2) * 4;
+	 * A = P[X + packet head];
+	 * X = X + (P[X + packet head + 1] + 2) * 4;
 	 */
 	/* A = X */
 	s[i - 1]->s.jt = s[i] = new_stmt(cstate, BPF_MISC|BPF_TXA);
@@ -6421,19 +6421,9 @@ gen_protochain(compiler_state_t *cstate, bpf_u_int32 v, int proto)
 	s[i] = new_stmt(cstate, BPF_ST);
 	s[i]->s.k = reg2;
 	i++;
-	/* A = X */
-	s[i - 1]->s.jt = s[i] = new_stmt(cstate, BPF_MISC|BPF_TXA);
-	i++;
-	/* A += 1 */
-	s[i] = new_stmt(cstate, BPF_ALU|BPF_ADD|BPF_K);
-	s[i]->s.k = 1;
-	i++;
-	/* X = A */
-	s[i] = new_stmt(cstate, BPF_MISC|BPF_TAX);
-	i++;
-	/* A = P[X + packet head] */
+	/* A = P[X + packet head + 1] */
 	s[i] = new_stmt(cstate, BPF_LD|BPF_IND|BPF_B);
-	s[i]->s.k = cstate->off_linkpl.constant_part + cstate->off_nl;
+	s[i]->s.k = cstate->off_linkpl.constant_part + cstate->off_nl + 1;
 	i++;
 	/* A += 2 */
 	s[i] = new_stmt(cstate, BPF_ALU|BPF_ADD|BPF_K);
@@ -6442,6 +6432,10 @@ gen_protochain(compiler_state_t *cstate, bpf_u_int32 v, int proto)
 	/* A *= 4 */
 	s[i] = new_stmt(cstate, BPF_ALU|BPF_MUL|BPF_K);
 	s[i]->s.k = 4;
+	i++;
+	/* A += X */
+	s[i] = new_stmt(cstate, BPF_ALU|BPF_ADD|BPF_X);
+	s[i]->s.k = 0;
 	i++;
 	/* X = A; */
 	s[i] = new_stmt(cstate, BPF_MISC|BPF_TAX);
