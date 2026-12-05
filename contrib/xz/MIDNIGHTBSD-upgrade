@@ -33,3 +33,11 @@ Local changes on top of upstream:
 
 Notes:
   - ChangeLog is the one shipped in the tarball.
+  - src/common/tuklib_cgroup.c (new in 5.8.5) reads Linux cgroup v2
+    limits and is only called under __linux__, so it is not in the
+    liblzma or xz Makefiles.
+  - Prune with /bin/sh, not zsh: zsh does not glob an unquoted
+    variable, so the wildcard Xlist entries silently match nothing.
+    Prune the extracted tarball before syncing it into a vendor
+    worktree, because the ".git" entry would otherwise remove the
+    worktree's .git link file.
