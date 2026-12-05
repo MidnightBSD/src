@@ -1,5 +1,18 @@
 Updating Information for MidnightBSD users.
 
+20261204:
+	xz 5.8.5: fixes several liblzma bugs.  The LZMA2 encoder could
+	write corrupt output, and with a dictionary smaller than 64 KiB
+	read a few bytes before the start of an array
+	(GHSA-vhhh-g38j-pr8q).  The x86 BCJ filter could corrupt data
+	or deadlock when given a single buffer larger than 4 GiB
+	(GHSA-6237-3fq8-r2hg).  Reinitializing the multithreaded encoder
+	with a different block size could overflow a buffer
+	(GHSA-jvh7-x64f-69mg).  The multithreaded decoder could free
+	memory twice if mutex or condition variable setup failed.  No
+	CVE numbers have been assigned.  Rebuild and install world, then
+	restart programs that use liblzma.
+
 20261203:
 	libpcap 1.10.7: CVE-2026-6554, CVE-2026-31912, CVE-2026-31911,
 	CVE-2026-6244, CVE-2026-0799 in the userland BPF interpreter.
