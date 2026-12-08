@@ -580,13 +580,6 @@ fwip_async_output(struct fwip_softc *fwip, struct ifnet *ifp)
 		 */
 
 		/*
-		 * Put the mbuf in the xfer early in case we hit an
-		 * error case below - fwip_output_callback will free
-		 * the mbuf.
-		 */
-		xfer->mbuf = m;
-
-		/*
 		 * We use the arp result (if any) to add a suitable firewire
 		 * packet header before handing off to the bus.
 		 */
@@ -601,7 +594,18 @@ fwip_async_output(struct fwip_softc *fwip, struct ifnet *ifp)
 			 */
 			uint32_t *p;
 
+			/*
+			 * M_PREPEND may move M_PKTHDR to a new head mbuf.
+			 * Keep xfer->mbuf NULL until it succeeds.
+			 */
+			xfer->mbuf = NULL;
 			M_PREPEND(m, 2*sizeof(uint32_t), M_NOWAIT);
+			if (m == NULL) {
+				if_inc_counter(ifp, IFCOUNTER_OERRORS, 1);
+				fwip_output_callback(xfer);
+				continue;
+			}
+			xfer->mbuf = m;
 			p = mtod(m, uint32_t *);
 			fp->mode.stream.len = m->m_pkthdr.len;
 			fp->mode.stream.chtag = broadcast_channel;
@@ -624,6 +628,10 @@ fwip_async_output(struct fwip_softc *fwip, struct ifnet *ifp)
 			struct fw_device *fd;
 			struct fw_eui64 eui;
 
+			/*
+			 * Error paths below let the callback free m.
+			 */
+			xfer->mbuf = m;
 			eui.hi = ntohl(destfw->sender_unique_ID_hi);
 			eui.lo = ntohl(destfw->sender_unique_ID_lo);
 			if (fwip->last_dest.hi != eui.hi ||
@@ -723,12 +731,19 @@ fwip_stream_input(struct fw_xferq *xferq)
 		m = sxfer->mbuf;
 
 		/* insert new rbuf */
-		sxfer->mbuf = m0 = m_getcl(M_NOWAIT, MT_DATA, M_PKTHDR);
-		if (m0 != NULL) {
-			m0->m_len = m0->m_pkthdr.len = m0->m_ext.ext_size;
+		m0 = m_getcl(M_NOWAIT, MT_DATA, M_PKTHDR);
+		if (m0 == NULL) {
+			/*
+			 * Keep the old buffer in the slot and drop the
+			 * packet, so the slot is not lost.
+			 */
 			STAILQ_INSERT_TAIL(&xferq->stfree, sxfer, link);
-		} else
-			printf("fwip_as_input: m_getcl failed\n");
+			if_inc_counter(ifp, IFCOUNTER_IQDROPS, 1);
+			continue;
+		}
+		sxfer->mbuf = m0;
+		m0->m_len = m0->m_pkthdr.len = m0->m_ext.ext_size;
+		STAILQ_INSERT_TAIL(&xferq->stfree, sxfer, link);
 
 		/*
 		 * We must have a GASP header - leave the
@@ -737,8 +752,13 @@ fwip_stream_input(struct fw_xferq *xferq)
 		 * stream header even though that isn't accounted for
 		 * in mode.stream.len.
 		 */
+		/*
+		 * The length is the sender's; it must fit in the cluster
+		 * the packet was received into.
+		 */
 		if (sxfer->resp != 0 || fp->mode.stream.len <
-		    2*sizeof(uint32_t)) {
+		    2*sizeof(uint32_t) || fp->mode.stream.len >
+		    m->m_ext.ext_size - sizeof(fp->mode.stream)) {
 			m_freem(m);
 			if_inc_counter(ifp, IFCOUNTER_IERRORS, 1);
 			continue;
@@ -837,12 +857,15 @@ fwip_unicast_input(struct fw_xfer *xfer)
 	struct fw_pkt *fp;
 	//struct fw_pkt *sfp;
 	int rtcode;
+	u_int rlen;
 
 	fwip = (struct fwip_softc *)xfer->sc;
 	ifp = fwip->fw_softc.fwip_ifp;
 	m = xfer->mbuf;
 	xfer->mbuf = 0;
 	fp = &xfer->recv.hdr;
+	/* bytes fw_rcv_copy() actually stored; recycling resets it */
+	rlen = xfer->recv.pay_len;
 
 	/*
 	 * Check the fifo address - we only accept addresses of
@@ -868,7 +891,7 @@ fwip_unicast_input(struct fw_xfer *xfer)
 	/*
 	 * If we've already rejected the packet, give up now.
 	 */
-	if (rtcode != FWRCODE_COMPLETE) {
+	if (rtcode != FWRCODE_COMPLETE || fp->mode.wreqb.len > rlen) {
 		m_freem(m);
 		if_inc_counter(ifp, IFCOUNTER_IERRORS, 1);
 		goto done;

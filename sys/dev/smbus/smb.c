@@ -141,7 +141,7 @@ smbioctl(struct cdev *dev, u_long cmd, caddr_t data, int flags, struct thread *t
 	struct smbcmd *s = (struct smbcmd *)data;
 	struct smb_softc *sc = dev->si_drv1;
 	device_t smbdev = sc->sc_dev;
-	int error;
+	int error = 0;
 	int unit;
 	u_char bcount;
 
@@ -257,6 +257,7 @@ smbioctl(struct cdev *dev, u_long cmd, caddr_t data, int flags, struct thread *t
 		}
 		if (s->rcount > SMB_MAXBLOCKSIZE)
 			s->rcount = SMB_MAXBLOCKSIZE;
+		bcount = s->rcount;
 		error = smbus_error(smbus_bread(parent, s->slave, s->cmd,
 		    &bcount, buf));
 		if (error)

@@ -87,7 +87,8 @@ struct amdtemp_softc {
 #define	AMDTEMP_FLAG_ALT_OFFSET	0x04	/* CurTmp starts at -28C. */
 	int32_t		sc_offset;
 	int32_t		sc_temp_base;
-	int32_t		(*sc_gettemp)(device_t, amdsensor_t);
+	int		(*sc_gettemp)(device_t, amdsensor_t, int32_t *);
+	struct sysctl_ctx_list sc_sysctl_ctx;
 	struct sysctl_oid *sc_sysctl_cpu[MAXCPU];
 	struct intr_config_hook sc_ich;
 	device_t	sc_smn;
@@ -231,10 +232,14 @@ static int	amdtemp_probe(device_t dev);
 static int	amdtemp_attach(device_t dev);
 static void	amdtemp_intrhook(void *arg);
 static int	amdtemp_detach(device_t dev);
-static int32_t	amdtemp_gettemp0f(device_t dev, amdsensor_t sensor);
-static int32_t	amdtemp_gettemp(device_t dev, amdsensor_t sensor);
-static int32_t	amdtemp_gettemp15hm60h(device_t dev, amdsensor_t sensor);
-static int32_t	amdtemp_gettemp17h(device_t dev, amdsensor_t sensor);
+static int	amdtemp_gettemp0f(device_t dev, amdsensor_t sensor,
+		    int32_t *reading);
+static int	amdtemp_gettemp(device_t dev, amdsensor_t sensor,
+		    int32_t *reading);
+static int	amdtemp_gettemp15hm60h(device_t dev, amdsensor_t sensor,
+		    int32_t *reading);
+static int	amdtemp_gettemp17h(device_t dev, amdsensor_t sensor,
+		    int32_t *reading);
 static void	amdtemp_probe_ccd_sensors17h(device_t dev, uint32_t model);
 static void	amdtemp_probe_ccd_sensors19h(device_t dev, uint32_t model);
 static void	amdtemp_probe_ccd_sensors1ah(device_t dev, uint32_t model);
@@ -357,6 +362,7 @@ amdtemp_attach(device_t dev)
 	struct amdtemp_softc *sc;
 	struct sysctl_ctx_list *sysctlctx;
 	struct sysctl_oid *sysctlnode;
+	device_t smn;
 	uint32_t cpuid, family, model;
 	u_int bid;
 	int erratum319, unit;
@@ -508,21 +514,24 @@ amdtemp_attach(device_t dev)
 		return (ENXIO);
 	}
 
-	if (needsmn) {
-		sc->sc_smn = device_find_child(
-		    device_get_parent(dev), "amdsmn", -1);
-		if (sc->sc_smn == NULL) {
-			if (bootverbose)
-				device_printf(dev, "No amdsmn(4) device found\n");
-			return (ENXIO);
-		}
-	}
-
 	/* Find number of cores per package. */
 	sc->sc_ncores = (amd_feature2 & AMDID2_CMP) != 0 ?
 	    (cpu_procinfo2 & AMDID_CMP_CORES) + 1 : 1;
 	if (sc->sc_ncores > MAXCPU)
 		return (ENXIO);
+
+	if (needsmn) {
+		smn = device_find_child(device_get_parent(dev), "amdsmn", -1);
+		if (smn == NULL || !device_is_attached(smn)) {
+			if (bootverbose)
+				device_printf(dev,
+				    "No attached amdsmn(4) device\n");
+			return (ENXIO);
+		}
+		/* Hold the SMN device until all temperature handlers drain. */
+		device_busy(smn);
+		sc->sc_smn = smn;
+	}
 
 	mtx_init(&sc->sc_lock, "amdtemp", NULL, MTX_DEF);
 	if (erratum319)
@@ -540,7 +549,24 @@ amdtemp_attach(device_t dev)
 	snprintf(tn, sizeof(tn), "dev.amdtemp.%d.sensor_offset", unit);
 	TUNABLE_INT_FETCH(tn, &sc->sc_offset);
 
-	sysctlctx = device_get_sysctl_ctx(dev);
+	sysctlctx = &sc->sc_sysctl_ctx;
+	sysctl_ctx_init(sysctlctx);
+
+	/* Try dev.cpu now and retry after the CPU driver has attached. */
+	amdtemp_intrhook(dev);
+	sc->sc_ich.ich_func = amdtemp_intrhook;
+	sc->sc_ich.ich_arg = dev;
+	if (config_intrhook_establish(&sc->sc_ich) != 0) {
+		device_printf(dev, "config_intrhook_establish failed!\n");
+		config_intrhook_drain(&sc->sc_ich);
+		/* Only CPU temperature leaves have been registered. */
+		sysctl_ctx_free(sysctlctx);
+		mtx_destroy(&sc->sc_lock);
+		if (sc->sc_smn != NULL)
+			device_unbusy(sc->sc_smn);
+		return (ENXIO);
+	}
+
 	SYSCTL_ADD_INT(sysctlctx,
 	    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
 	    "sensor_offset", CTLFLAG_RW, &sc->sc_offset, 0,
@@ -594,19 +620,6 @@ amdtemp_attach(device_t dev)
 		}
 	}
 
-	/*
-	 * Try to create dev.cpu sysctl entries and setup intrhook function.
-	 * This is needed because the cpu driver may be loaded late on boot,
-	 * after us.
-	 */
-	amdtemp_intrhook(dev);
-	sc->sc_ich.ich_func = amdtemp_intrhook;
-	sc->sc_ich.ich_arg = dev;
-	if (config_intrhook_establish(&sc->sc_ich) != 0) {
-		device_printf(dev, "config_intrhook_establish failed!\n");
-		return (ENXIO);
-	}
-
 	return (0);
 }
 
@@ -614,7 +627,7 @@ void
 amdtemp_intrhook(void *arg)
 {
 	struct amdtemp_softc *sc;
-	struct sysctl_ctx_list *sysctlctx;
+	struct sysctl_oid *cpu_node;
 	device_t dev = (device_t)arg;
 	device_t acpi, cpu, nexus;
 	amdsensor_t sensor;
@@ -626,26 +639,31 @@ amdtemp_intrhook(void *arg)
 	 * dev.cpu.N.temperature.
 	 */
 	nexus = device_find_child(root_bus, "nexus", 0);
+	if (nexus == NULL)
+		goto out;
 	acpi = device_find_child(nexus, "acpi", 0);
+	if (acpi == NULL)
+		goto out;
 
 	for (i = 0; i < sc->sc_ncores; i++) {
 		if (sc->sc_sysctl_cpu[i] != NULL)
 			continue;
 		cpu = device_find_child(acpi, "cpu",
 		    device_get_unit(dev) * sc->sc_ncores + i);
-		if (cpu != NULL) {
-			sysctlctx = device_get_sysctl_ctx(cpu);
+		if (cpu == NULL)
+			continue;
+		cpu_node = device_get_sysctl_tree(cpu);
+		if (cpu_node == NULL)
+			continue;
 
-			sensor = sc->sc_ntemps > 1 ?
-			    (i == 0 ? CORE0 : CORE1) : CORE0_SENSOR0;
-			sc->sc_sysctl_cpu[i] = SYSCTL_ADD_PROC(sysctlctx,
-			    SYSCTL_CHILDREN(device_get_sysctl_tree(cpu)),
-			    OID_AUTO, "temperature",
-			    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_MPSAFE,
-			    dev, sensor, amdtemp_sysctl, "IK",
-			    "Current temperature");
-		}
+		sensor = sc->sc_ntemps > 1 ?
+		    (i == 0 ? CORE0 : CORE1) : CORE0_SENSOR0;
+		sc->sc_sysctl_cpu[i] = SYSCTL_ADD_PROC(&sc->sc_sysctl_ctx,
+		    SYSCTL_CHILDREN(cpu_node), OID_AUTO, "temperature",
+		    CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_MPSAFE,
+		    dev, sensor, amdtemp_sysctl, "IK", "Current temperature");
 	}
+out:
 	if (sc->sc_ich.ich_arg != NULL)
 		config_intrhook_disestablish(&sc->sc_ich);
 }
@@ -654,16 +672,20 @@ int
 amdtemp_detach(device_t dev)
 {
 	struct amdtemp_softc *sc = device_get_softc(dev);
-	int i;
+	int error;
 
-	for (i = 0; i < sc->sc_ncores; i++)
-		if (sc->sc_sysctl_cpu[i] != NULL)
-			sysctl_remove_oid(sc->sc_sysctl_cpu[i], 1, 0);
-
-	/* NewBus removes the dev.amdtemp.N tree by itself. */
-
-	mtx_destroy(&sc->sc_lock);
-	return (0);
+	/* The drains can drop Giant and allow a second detach attempt. */
+	device_busy(dev);
+	config_intrhook_drain(&sc->sc_ich);
+	/* Drain handlers in dev.cpu.N and dev.amdtemp.N before teardown. */
+	error = sysctl_ctx_free(&sc->sc_sysctl_ctx);
+	if (error == 0) {
+		mtx_destroy(&sc->sc_lock);
+		if (sc->sc_smn != NULL)
+			device_unbusy(sc->sc_smn);
+	}
+	device_unbusy(dev);
+	return (error);
 }
 
 static int
@@ -672,33 +694,35 @@ amdtemp_sysctl(SYSCTL_HANDLER_ARGS)
 	device_t dev = (device_t)arg1;
 	struct amdtemp_softc *sc = device_get_softc(dev);
 	amdsensor_t sensor = (amdsensor_t)arg2;
-	int32_t auxtemp[2], temp;
+	int32_t temp, temp0, temp1;
 	int error;
 
 	switch (sensor) {
 	case CORE0:
-		auxtemp[0] = sc->sc_gettemp(dev, CORE0_SENSOR0);
-		auxtemp[1] = sc->sc_gettemp(dev, CORE0_SENSOR1);
-		temp = imax(auxtemp[0], auxtemp[1]);
-		break;
 	case CORE1:
-		auxtemp[0] = sc->sc_gettemp(dev, CORE1_SENSOR0);
-		auxtemp[1] = sc->sc_gettemp(dev, CORE1_SENSOR1);
-		temp = imax(auxtemp[0], auxtemp[1]);
+		error = sc->sc_gettemp(dev,
+		    sensor == CORE0 ? CORE0_SENSOR0 : CORE1_SENSOR0, &temp0);
+		if (error != 0)
+			return (error);
+		error = sc->sc_gettemp(dev,
+		    sensor == CORE0 ? CORE0_SENSOR1 : CORE1_SENSOR1, &temp1);
+		if (error != 0)
+			return (error);
+		temp = imax(temp0, temp1);
 		break;
 	default:
-		temp = sc->sc_gettemp(dev, sensor);
+		error = sc->sc_gettemp(dev, sensor, &temp);
+		if (error != 0)
+			return (error);
 		break;
 	}
-	error = sysctl_handle_int(oidp, &temp, 0, req);
-
-	return (error);
+	return (sysctl_handle_int(oidp, &temp, 0, req));
 }
 
 #define	AMDTEMP_ZERO_C_TO_K	2731
 
-static int32_t
-amdtemp_gettemp0f(device_t dev, amdsensor_t sensor)
+static int
+amdtemp_gettemp0f(device_t dev, amdsensor_t sensor, int32_t *reading)
 {
 	struct amdtemp_softc *sc = device_get_softc(dev);
 	uint32_t mask, offset, temp;
@@ -737,7 +761,8 @@ amdtemp_gettemp0f(device_t dev, amdsensor_t sensor)
 	temp += AMDTEMP_ZERO_C_TO_K + (sc->sc_offset - offset) * 10;
 
 	mtx_unlock(&sc->sc_lock);
-	return (temp);
+	*reading = temp;
+	return (0);
 }
 
 static uint32_t
@@ -784,49 +809,57 @@ amdtemp_decode_fam17h_tctl(int32_t sc_offset, uint32_t val)
 	    val >> AMDTEMP_REPTMP10H_CURTMP_SHIFT, minus49));
 }
 
-static int32_t
-amdtemp_gettemp(device_t dev, amdsensor_t sensor)
+static int
+amdtemp_gettemp(device_t dev, amdsensor_t sensor, int32_t *reading)
 {
 	struct amdtemp_softc *sc = device_get_softc(dev);
 	uint32_t temp;
 
 	temp = pci_read_config(dev, AMDTEMP_REPTMP_CTRL, 4);
-	return (amdtemp_decode_fam10h_to_16h(sc->sc_offset, temp));
+	*reading = amdtemp_decode_fam10h_to_16h(sc->sc_offset, temp);
+	return (0);
 }
 
-static int32_t
-amdtemp_gettemp15hm60h(device_t dev, amdsensor_t sensor)
+static int
+amdtemp_gettemp15hm60h(device_t dev, amdsensor_t sensor, int32_t *reading)
 {
 	struct amdtemp_softc *sc = device_get_softc(dev);
 	uint32_t val;
-	int error __diagused;
+	int error;
 
 	error = amdsmn_read(sc->sc_smn, AMDTEMP_15H_M60H_REPTMP_CTRL, &val);
-	KASSERT(error == 0, ("amdsmn_read"));
-	return (amdtemp_decode_fam10h_to_16h(sc->sc_offset, val));
+	if (error != 0)
+		return (error);
+	*reading = amdtemp_decode_fam10h_to_16h(sc->sc_offset, val);
+	return (0);
 }
 
-static int32_t
-amdtemp_gettemp17h(device_t dev, amdsensor_t sensor)
+static int
+amdtemp_gettemp17h(device_t dev, amdsensor_t sensor, int32_t *reading)
 {
 	struct amdtemp_softc *sc = device_get_softc(dev);
 	uint32_t val;
-	int error __diagused;
+	int error;
 
 	switch (sensor) {
 	case CORE0_SENSOR0:
 		/* Tctl */
 		error = amdsmn_read(sc->sc_smn, AMDTEMP_17H_CUR_TMP, &val);
-		KASSERT(error == 0, ("amdsmn_read"));
-		return (amdtemp_decode_fam17h_tctl(sc->sc_offset, val));
+		if (error != 0)
+			return (error);
+		*reading = amdtemp_decode_fam17h_tctl(sc->sc_offset, val);
+		return (0);
 	case CCD_BASE ... CCD_MAX:
 		/* Tccd<N> */
 		error = amdsmn_read(sc->sc_smn, sc->sc_temp_base +
 		    (((int)sensor - CCD_BASE) * sizeof(val)), &val);
-		KASSERT(error == 0, ("amdsmn_read2"));
-		KASSERT((val & AMDTEMP_17H_CCD_TMP_VALID) != 0,
-		    ("sensor %d: not valid", (int)sensor));
-		return (amdtemp_decode_fam10h_to_17h(sc->sc_offset, val, true));
+		if (error != 0)
+			return (error);
+		if ((val & AMDTEMP_17H_CCD_TMP_VALID) == 0)
+			return (EIO);
+		*reading = amdtemp_decode_fam10h_to_17h(sc->sc_offset, val,
+		    true);
+		return (0);
 	default:
 		__assert_unreachable();
 	}
@@ -853,7 +886,7 @@ amdtemp_probe_ccd_sensors(device_t dev, uint32_t maxreg)
 		snprintf(sensor_descr, sizeof(sensor_descr),
 		    "CCD %u temperature (Tccd%u)", i, i);
 
-		SYSCTL_ADD_PROC(device_get_sysctl_ctx(dev),
+		SYSCTL_ADD_PROC(&sc->sc_sysctl_ctx,
 		    SYSCTL_CHILDREN(device_get_sysctl_tree(dev)), OID_AUTO,
 		    sensor_name, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_MPSAFE,
 		    dev, CCD_BASE + i, amdtemp_sysctl, "IK", sensor_descr);

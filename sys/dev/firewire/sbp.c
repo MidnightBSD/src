@@ -921,6 +921,8 @@ SBP_DEBUG(0)
 END_DEBUG
 
 	xfer = sbp_write_cmd(sdev, FWTCODE_WREQQ, 0);
+	if (xfer == NULL)
+		return;
 	xfer->hand = sbp_reset_start_callback;
 	fp = &xfer->send.hdr;
 	fp->mode.wreqq.dest_hi = 0xffff;
@@ -1158,6 +1160,8 @@ SBP_DEBUG(0)
 		"%s:%s\n", __func__, sdev->bustgtlun);
 END_DEBUG
 	xfer = sbp_write_cmd(sdev, FWTCODE_WREQQ, 0);
+	if (xfer == NULL)
+		return;
 
 	xfer->hand = sbp_busy_timeout_callback;
 	fp = &xfer->send.hdr;
@@ -1222,8 +1226,15 @@ END_DEBUG
 
 	sdev->flags |= ORB_POINTER_ACTIVE;
 	xfer = sbp_write_cmd(sdev, FWTCODE_WREQB, 0x08);
-	if (xfer == NULL)
+	if (xfer == NULL) {
+		/*
+		 * Only the completion callback clears the flag; with no
+		 * xfer sent it would stay set and stall the LUN for good.
+		 * The OCB's timeout recovers it instead.
+		 */
+		sdev->flags &= ~ORB_POINTER_ACTIVE;
 		return;
+	}
 	xfer->hand = sbp_orb_pointer_callback;
 
 	fp = &xfer->send.hdr;
