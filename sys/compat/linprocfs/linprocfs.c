@@ -1839,17 +1839,44 @@ linprocfs_domodules(PFS_FILL_ARGS)
 	return (0);
 }
 
+static bool linprocfs_fd_emul = false;
+SYSCTL_BOOL(_compat_linux, OID_AUTO, linprocfs_fd_emul, CTLFLAG_RWTUN,
+    &linprocfs_fd_emul, 0,
+    "Point /proc/self/fd at the emulation tree's /dev/fd for unchrooted "
+    "processes (default 0: always /dev/fd)");
+
 /*
  * Filler function for proc/pid/fd
  */
 static int
 linprocfs_dofdescfs(PFS_FILL_ARGS)
 {
+	struct pwd *pwd;
+	bool chrooted;
 
-	if (p == curproc)
-		sbuf_printf(sb, "/dev/fd");
-	else
+	if (p != curproc) {
 		sbuf_printf(sb, "unknown");
+		return (0);
+	}
+
+	/*
+	 * "/dev/fd" resolves against the process root.  Outside a chroot that
+	 * is the host /dev/fd, which is usually mounted without linrdlnk, so
+	 * readlink(2) on /proc/self/fd/N fails with EINVAL.  Point unchrooted
+	 * processes at the emulation tree's fdescfs instead, which
+	 * /etc/rc.d/linux mounts with linrdlnk.  A chrooted process (for
+	 * example one chrooted into the emulation tree) keeps "/dev/fd".
+	 */
+	if (linprocfs_fd_emul) {
+		pwd = pwd_hold(td);
+		chrooted = pwd->pwd_rdir != rootvnode;
+		pwd_drop(pwd);
+		if (!chrooted) {
+			sbuf_printf(sb, "%s/dev/fd", linux_emul_path);
+			return (0);
+		}
+	}
+	sbuf_printf(sb, "/dev/fd");
 	return (0);
 }
 
