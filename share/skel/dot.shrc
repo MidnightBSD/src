@@ -36,8 +36,7 @@ if [ -n "$KSH_VERSION" ]; then
 	set -o emacs
 	bind '^[[A=search-history-up'
 	bind '^[[B=search-history-down'
-	bind '^[[1;5C=forward-word'
-	bind '^[[1;5D=backward-word'
+	# mksh cannot bind ctrl+arrow (^[[1;5C, ^[[1;5D): too long a sequence
 	bind '^[[5~=beginning-of-line'
 	bind '^[[6~=end-of-line'
 elif [ -n "$BASH_VERSION" ]; then
