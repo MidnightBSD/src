@@ -64,7 +64,14 @@ fi
 
 # Universal Prompt (standardized)
 # set prompt: ``username@hostname:directory $ '' 
-PS1="$(whoami)@$(hostname -s): \w \$ "
+if [ -n "$KSH_VERSION" ]; then
+	# mksh does not expand \w; show $PWD with $HOME shortened to ~
+	if [ "$(id -u)" -eq 0 ]; then _ps1c='#'; else _ps1c='$'; fi
+	PS1="$(whoami)@$(hostname -s): "'${PWD/#$HOME/\~}'" $_ps1c "
+	unset _ps1c
+else
+	PS1="$(whoami)@$(hostname -s): \w \$ "
+fi
 
 # search path for cd(1)
 # CDPATH=:$HOME
