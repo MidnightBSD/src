@@ -1,6 +1,11 @@
 Updating Information for MidnightBSD users.
 
 20261215:
+	ntsync(4): NT-like synchronization primitives for Wine and Proton,
+	from FreeBSD 15.2.  Load it with ntsync_load="YES" in
+	loader.conf(5); linux_ntsync provides the same for Linux binaries.
+	Rebuild and install the kernel and world together, then reboot.
+
 	fwe(4), the non-standard Ethernet emulation over FireWire, has been
 	removed.  Use fwip(4), which implements RFC 2734 IP over FireWire.
 	fwip(4) does not talk to fwe(4) peers, so both ends must switch.
