@@ -14,6 +14,12 @@ Updating Information for MidnightBSD users.
 	affect the base system, which is built without those features.
 	Rebuild and install world, then restart local_unbound.
 
+	backlight: new rc.d service that saves the backlight level at
+	shutdown and restores it at boot, from FreeBSD 15.2.  It is off
+	by default so it does not fight desktop environments that manage
+	the backlight themselves; set backlight_enable="YES" in
+	rc.conf(5) to use it.  Rebuild and install world to get it.
+
 20261204:
 	xz 5.8.5: fixes several liblzma bugs.  The LZMA2 encoder could
 	write corrupt output, and with a dictionary smaller than 64 KiB
