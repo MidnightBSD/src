@@ -1,5 +1,12 @@
 Updating Information for MidnightBSD users.
 
+20261215:
+	fwe(4), the non-standard Ethernet emulation over FireWire, has been
+	removed.  Use fwip(4), which implements RFC 2734 IP over FireWire.
+	fwip(4) does not talk to fwe(4) peers, so both ends must switch.
+	Replace "device fwe" with "device fwip" in custom kernel
+	configurations and if_fwe_load with if_fwip_load in loader.conf(5).
+
 20261214:
 	unbound 1.26.3: fixes a crash on a crafted CNAME/RRSIG response
 	from a malicious authoritative server (CVE-2026-129515), a
