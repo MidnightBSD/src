@@ -24,9 +24,11 @@ start_precmd='statd_precmd'
 statd_precmd()
 {
 	force_depend rpcbind || return 1
-	
-	rc_flags=${rpc_statd_flags}
 }
 
 load_rc_config $name
+
+: ${statd_flags:="${rpc_statd_flags}"}
+export statd_flags
+
 run_rc_command $1
