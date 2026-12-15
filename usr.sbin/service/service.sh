@@ -33,8 +33,11 @@ PROWLCTL=/sbin/prowlctl
 PROWL_SOCK=/var/run/prowld/prowld.sock
 
 prowl_available () {
-	# prowld runs rc.shutdown without answering prowlctl
-	[ -z "${PROWLD_RUNDOWN}" ] && [ -z "${JAIL}" ] && [ -x "${PROWLCTL}" ] && [ -S "${PROWL_SOCK}" ]
+	# prowld runs rc.shutdown without answering prowlctl.  prowlctl cannot
+	# pass -E variables to the script, and rc.subr uses -E to start a
+	# service inside its service jail, where prowld's socket is visible
+	# too: run the script directly then.
+	[ -z "${PROWLD_RUNDOWN}" ] && [ -z "${JAIL}" ] && [ -z "${VARS}" ] && [ -x "${PROWLCTL}" ] && [ -S "${PROWL_SOCK}" ]
 }
 
 usage () {
@@ -43,21 +46,23 @@ usage () {
 	echo "${0##*/} [-j <jail name or id>] -e"
 	echo "${0##*/} [-j <jail name or id>] -R"
 	echo "${0##*/} [-j <jail name or id>] [-v] -l | -r"
-	echo "${0##*/} [-j <jail name or id>] [-v] <rc.d script> start|stop|etc."
+	echo "${0##*/} [-j <jail name or id>] [-v] [-E var=value] <rc.d script> start|stop|etc."
 	echo "${0##*/} -h"
 	echo ''
-	echo "-j	Perform actions within the named jail"
-	echo '-e	Show services that are enabled'
-	echo "-R	Stop and start enabled $local_startup services"
-	echo "-l	List all scripts in /etc/rc.d and $local_startup"
-	echo '-r	Show the results of boot time rcorder'
-	echo '-v	Verbose'
+	echo "-j		Perform actions within the named jail"
+	echo "-E n=val	Set variable n to val before executing the rc.d script"
+	echo '-e		Show services that are enabled'
+	echo "-R		Stop and start enabled $local_startup services"
+	echo "-l		List all scripts in /etc/rc.d and $local_startup"
+	echo '-r		Show the results of boot time rcorder'
+	echo '-v		Verbose'
 	echo ''
 }
 
-while getopts 'j:ehlrRv' COMMAND_LINE_ARGUMENT ; do
+while getopts 'j:E:ehlrRv' COMMAND_LINE_ARGUMENT ; do
 	case "${COMMAND_LINE_ARGUMENT}" in
 	j)	JAIL="${OPTARG}" ;;
+	E)	VARS="${VARS} ${OPTARG}" ;;
 	e)	ENABLED=eopt ;;
 	h)	usage ; exit 0 ;;
 	l)	LIST=lopt ;;
@@ -78,6 +83,9 @@ if [ -n "${JAIL}" ]; then
 	[ -n "${RCORDER}" ] && args="${args} -r"
 	[ -n "${RESTART}" ] && args="${args} -R"
 	[ -n "${VERBOSE}" ] && args="${args} -v"
+	for var in ${VARS}; do
+		args="${args} -E ${var}"
+	done
 
 	# Call jexec(8) with the rebuild args and any positional args that
 	# were left in $@
@@ -192,7 +200,7 @@ cd /
 for dir in /etc/rc.d $local_startup; do
 	if [ -x "$dir/$script" ]; then
 		[ -n "$VERBOSE" ] && echo "$script is located in $dir"
-		exec env -i HOME=/ PATH=/sbin:/bin:/usr/sbin:/usr/bin "$dir/$script" "$@"
+		exec env -i HOME=/ PATH=/sbin:/bin:/usr/sbin:/usr/bin ${VARS} "$dir/$script" "$@"
 	fi
 done
 
