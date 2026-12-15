@@ -22,6 +22,8 @@ Updating Information for MidnightBSD users.
 	Under prowld(8) the native backlight.unit restores the levels at
 	boot and rc.shutdown saves them.
 
+	sshd: generate ML-DSA44/Ed25519 host keys by default.
+
 20261204:
 	xz 5.8.5: fixes several liblzma bugs.  The LZMA2 encoder could
 	write corrupt output, and with a dictionary smaller than 64 KiB
