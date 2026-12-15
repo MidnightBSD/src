@@ -13,6 +13,7 @@ CONFS=	DAEMON \
 	addswap \
 	adjkerntz \
 	aged \
+	backlight \
 	bgfsck \
 	${_blacklistd} \
 	${_blocklistd} \

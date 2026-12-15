@@ -39,6 +39,8 @@
     db
         aged            uname=aged gname=aged mode=0700
         ..
+        backlight       tags=package=rc
+        ..
         entropy         uname=operator gname=operator mode=0700
         ..
         hyperv          mode=0700 tags=package=hyperv-tools
