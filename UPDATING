@@ -1,5 +1,11 @@
 Updating Information for MidnightBSD users.
 
+20261215:
+	fwe(4), the non-standard Ethernet emulation over FireWire, is
+	deprecated and is not present in MidnightBSD 4.2.  Switch to
+	fwip(4), which implements RFC 2734 IP over FireWire, on both ends
+	of the link.
+
 20261214:
 	unbound 1.26.3: fixes a crash on a crafted CNAME/RRSIG response
 	from a malicious authoritative server (CVE-2026-129515), a
