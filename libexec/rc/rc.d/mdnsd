@@ -27,5 +27,7 @@ mdnsd_precmd()
 }
 
 
+: ${mdnsd_svcj_options:="net_basic"}
+
 load_rc_config $name
 run_rc_command $*

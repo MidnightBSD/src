@@ -12,6 +12,7 @@ label = "org.midnightbsd.local_unbound";
 description = "Local caching forwarding resolver";
 type = "daemon";
 rc_name = "local_unbound";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["local_unbound"];

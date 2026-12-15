@@ -24,6 +24,17 @@ Updating Information for MidnightBSD users.
 
 	sshd: generate ML-DSA44/Ed25519 host keys by default.
 
+	Service jails: setting <name>_svcj="YES" in rc.conf(5) runs a
+	service in its own jail, svcj-<name>, that shares the host's file
+	system; svcj_all_enable="YES" does this for every service that
+	does not opt out.  <name>_svcj_options grants network and other
+	access (see SERVICE JAILS in rc.conf(5)).  prowld(8) does the same
+	for native units (prowl-unit(5)).  New jail(8) parameters
+	allow.adjtime, allow.settime, allow.routing and allow.setaudit back
+	the settime, routing and setaudit options, and service(8) has a
+	new -E flag.  Build and install the kernel and world together,
+	then reboot.
+
 20261204:
 	xz 5.8.5: fixes several liblzma bugs.  The LZMA2 encoder could
 	write corrupt output, and with a dictionary smaller than 64 KiB

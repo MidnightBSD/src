@@ -12,6 +12,7 @@ label = "org.midnightbsd.nfsuserd";
 description = "NFSv4 user and group name mapping daemon";
 type = "daemon";
 rc_name = "nfsuserd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 provides = ["nfsuserd"];

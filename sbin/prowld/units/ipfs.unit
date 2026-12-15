@@ -13,6 +13,7 @@ label = "org.midnightbsd.ipfs";
 description = "Save and restore the NAT and state tables";
 type = "oneshot";
 rc_name = "ipfs";
+svcj = "no";
 run_at_load = true;
 provides = ["ipfs"];
 wants = ["ipnat"];

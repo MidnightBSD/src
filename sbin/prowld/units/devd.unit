@@ -10,6 +10,7 @@ label = "org.midnightbsd.devd";
 description = "Device state change daemon";
 type = "daemon";
 rc_name = "devd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

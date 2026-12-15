@@ -11,6 +11,7 @@ label = "org.midnightbsd.ipfw_netflow";
 description = "Netflow export of ipfw traffic";
 type = "oneshot";
 rc_name = "ipfw_netflow";
+svcj = "no";
 run_at_load = true;
 provides = ["ipfw_netflow"];
 wants = ["ipfw"];

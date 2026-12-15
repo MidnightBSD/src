@@ -10,6 +10,7 @@ label = "org.midnightbsd.bsnmpd";
 description = "Simple and extensible SNMP daemon";
 type = "daemon";
 rc_name = "bsnmpd";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["bsnmpd"];

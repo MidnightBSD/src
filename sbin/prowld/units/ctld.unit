@@ -11,6 +11,7 @@ label = "org.midnightbsd.ctld";
 description = "CAM Target Layer / iSCSI target daemon";
 type = "daemon";
 rc_name = "ctld";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 required_files = ["/etc/ctl.conf"];

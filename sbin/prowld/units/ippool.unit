@@ -11,6 +11,7 @@ label = "org.midnightbsd.ippool";
 description = "User interface to the IPFilter pools";
 type = "oneshot";
 rc_name = "ippool";
+svcj = "no";
 run_at_load = true;
 provides = ["ippool"];
 wants = ["FILESYSTEMS"];

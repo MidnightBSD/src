@@ -17,6 +17,7 @@ keep_alive = true;
 instances_var = "pflog_instances";
 default_instance = "default";
 rc_name = "pflog";
+svcj = "no";
 provides = ["pflog"];
 wants = ["FILESYSTEMS", "netif"];
 program = "/bin/sh";

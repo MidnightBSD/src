@@ -829,6 +829,34 @@ unit_parse_obj(const ucl_object_t *root, const char *path)
 		}
 	}
 
+	/* svcj and svcj_options: service jail defaults */
+	obj = ucl_object_lookup(root, "svcj");
+	if (obj != NULL) {
+		const char *v = obj->next == NULL &&
+		    ucl_object_type(obj) == UCL_STRING ?
+		    ucl_object_tostring(obj) : "";
+
+		/* An unquoted no is a UCL boolean */
+		if (strcmp(v, "no") == 0 || (obj->next == NULL &&
+		    ucl_object_type(obj) == UCL_BOOLEAN &&
+		    !ucl_object_toboolean(obj)))
+			job->svcj_mode = SVCJ_NEVER;
+		else if (strcmp(v, "explicit") == 0)
+			job->svcj_mode = SVCJ_EXPLICIT;
+		else {
+			prowl_log(LOG_ERR, "unit %s: invalid svcj", path);
+			job_free(job);
+			return (NULL);
+		}
+	}
+	if (!parse_optional_string(root, "svcj_options", job->svcj_options,
+	    sizeof(job->svcj_options), path) ||
+	    !parse_optional_string(root, "svcj_name", job->svcj_name,
+	    sizeof(job->svcj_name), path)) {
+		job_free(job);
+		return (NULL);
+	}
+
 	/* umask */
 	if (!parse_umask(root, job)) {
 		prowl_log(LOG_ERR, "unit %s: invalid umask", path);

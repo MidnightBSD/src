@@ -11,6 +11,7 @@ label = "org.midnightbsd.route6d";
 description = "RIP6 routing daemon";
 type = "daemon";
 rc_name = "route6d";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

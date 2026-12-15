@@ -12,6 +12,7 @@ label = "org.midnightbsd.auditdistd";
 description = "Audit trail files distribution daemon";
 type = "daemon";
 rc_name = "auditdistd";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

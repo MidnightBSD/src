@@ -9,6 +9,7 @@ label = "org.midnightbsd.hostapd@%i";
 description = "IEEE 802.11 authenticator for one interface";
 type = "daemon";
 rc_name = "hostapd";
+svcj = "no";
 run_at_load = false;
 keep_alive = {"crashed": true};
 nojail = true;

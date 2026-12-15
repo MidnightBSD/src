@@ -12,6 +12,7 @@ label = "org.midnightbsd.natd";
 description = "Network Address Translation daemon";
 type = "daemon";
 rc_name = "natd";
+svcj = "no";
 run_at_load = false;
 keep_alive = true;
 provides = ["natd"];

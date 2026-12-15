@@ -10,6 +10,7 @@ label = "org.midnightbsd.rwhod";
 description = "System status server";
 type = "daemon";
 rc_name = "rwhod";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["rwho", "rwhod"];

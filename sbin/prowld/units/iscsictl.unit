@@ -10,6 +10,7 @@ label = "org.midnightbsd.iscsictl";
 description = "Start the iSCSI initiator sessions";
 type = "oneshot";
 rc_name = "iscsictl";
+svcj = "no";
 run_at_load = true;
 nojail = true;
 provides = ["iscsictl"];

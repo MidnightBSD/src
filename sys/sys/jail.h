@@ -247,7 +247,11 @@ struct prison_racct {
 #define	PR_ALLOW_RESERVED_PORTS		0x00008000
 #define	PR_ALLOW_KMEM_ACCESS		0x00010000	/* reserved, not used yet */
 #define	PR_ALLOW_NFSD			0x00020000
-#define	PR_ALLOW_ALL_STATIC		0x000387ff
+#define	PR_ALLOW_ADJTIME		0x00080000
+#define	PR_ALLOW_SETTIME		0x00100000
+#define	PR_ALLOW_ROUTING		0x00200000
+#define	PR_ALLOW_SETAUDIT		0x00800000
+#define	PR_ALLOW_ALL_STATIC		0x00bb87ff
 
 /*
  * PR_ALLOW_DIFFERENCES determines which flags are able to be

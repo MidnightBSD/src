@@ -11,6 +11,7 @@ label = "org.midnightbsd.iscsid";
 description = "iSCSI initiator daemon";
 type = "daemon";
 rc_name = "iscsid";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

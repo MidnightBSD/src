@@ -13,6 +13,7 @@ label = "org.midnightbsd.pfsync";
 description = "Packet filter state table synchronisation interface";
 type = "oneshot";
 rc_name = "pfsync";
+svcj = "no";
 run_at_load = true;
 provides = ["pfsync"];
 wants = ["FILESYSTEMS", "netif"];

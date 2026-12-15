@@ -13,6 +13,7 @@ label = "org.midnightbsd.inetd";
 description = "Internet super-server";
 type = "daemon";
 rc_name = "inetd";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["inetd"];

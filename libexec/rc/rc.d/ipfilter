@@ -13,6 +13,10 @@ name="ipfilter"
 desc="IP packet filter"
 rcvar="ipfilter_enable"
 load_rc_config $name
+
+# doesn't make sense to run in a svcj: config setting
+ipfilter_svcj="NO"
+
 start_cmd="ipfilter_locked ipfilter_apply_rules"
 stop_cmd="ipfilter_locked ipfilter_stop"
 reload_cmd="ipfilter_locked ipfilter_apply_rules"

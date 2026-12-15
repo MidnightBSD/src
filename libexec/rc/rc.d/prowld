@@ -39,4 +39,8 @@ prowld_reload()
 }
 
 load_rc_config $name
+
+# doesn't make sense to run in a svcj: it is the service manager
+prowld_svcj="NO"
+
 run_rc_command "$1"

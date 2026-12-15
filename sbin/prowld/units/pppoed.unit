@@ -10,6 +10,7 @@ label = "org.midnightbsd.pppoed";
 description = "Handle incoming PPP over Ethernet connections";
 type = "daemon";
 rc_name = "pppoed";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

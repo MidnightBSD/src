@@ -443,12 +443,14 @@ print_job_detail(const char *json)
 {
 	char label[256], desc[512], state[32], type[32];
 	char pid[16], rc_name[256], enabled[8], restart_count[16];
+	char jid[16];
 
 	json_get_str(json, "label", label, sizeof(label));
 	json_get_str(json, "description", desc, sizeof(desc));
 	json_get_str(json, "state", state, sizeof(state));
 	json_get_str(json, "type", type, sizeof(type));
 	json_get_str(json, "pid", pid, sizeof(pid));
+	json_get_str(json, "jid", jid, sizeof(jid));
 	json_get_str(json, "rc_name", rc_name, sizeof(rc_name));
 	json_get_str(json, "enabled", enabled, sizeof(enabled));
 	json_get_str(json, "restart_count", restart_count,
@@ -461,6 +463,9 @@ print_job_detail(const char *json)
 	printf("   rc_name: %s\n", rc_name);
 	printf("   Enabled: %s\n", enabled);
 	printf("       PID: %s\n", pid);
+	/* Only a job in a service jail, see prowl-unit(5) */
+	if (jid[0] != '\0' && strcmp(jid, "0") != 0)
+		printf("      Jail: %s\n", jid);
 	printf("  Restarts: %s\n", restart_count);
 }
 

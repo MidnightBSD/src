@@ -10,6 +10,7 @@ label = "org.midnightbsd.rarpd";
 description = "Reverse ARP daemon";
 type = "daemon";
 rc_name = "rarpd";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 required_files = ["/etc/ethers"];

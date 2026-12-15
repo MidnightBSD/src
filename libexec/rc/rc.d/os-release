@@ -40,5 +40,8 @@ __EOF__
 	startmsg 'done.'
 }
 
+# doesn't make sense to run in a svcj: config setting
+osrelease_svcj="NO"
+
 load_rc_config $name
 run_rc_command "$1"

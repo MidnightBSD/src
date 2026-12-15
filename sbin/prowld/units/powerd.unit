@@ -12,6 +12,7 @@ label = "org.midnightbsd.powerd";
 description = "Modify the power profile based on AC line state";
 type = "daemon";
 rc_name = "powerd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

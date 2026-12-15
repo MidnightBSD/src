@@ -99,6 +99,12 @@ typedef struct prowl_cmd {
 #define PROWL_ACTION_TIMEOUT	30	/* seconds a command may run */
 #define PROWL_ENV_MAX		64
 #define PROWL_GROUPS_MAX	32
+#define PROWL_SVCJ_OPTS_LEN	256	/* service jail option words */
+
+/* A unit's svcj setting, see prowl-unit(5) */
+#define SVCJ_DEFAULT		0	/* <rc_name>_svcj or svcj_all_enable */
+#define SVCJ_EXPLICIT		1	/* only <rc_name>_svcj */
+#define SVCJ_NEVER		2	/* never in a service jail */
 
 /* Runtime paths */
 #define PROWLD_SOCK_PATH	"/var/run/prowld/prowld.sock"
@@ -290,6 +296,13 @@ struct job {
 	int		envc;
 	char	       *working_directory;
 	char	       *root_directory;
+
+	/* Service jail */
+	int		svcj_mode;	/* SVCJ_* */
+	char		svcj_options[PROWL_SVCJ_OPTS_LEN]; /* default options */
+	/* The rc.d script's name, if it is not rc_name. */
+	char		svcj_name[PROWL_LABEL_MAX];
+	int		svcj_jid;	/* jail of the current run, or -1 */
 
 	/* Privilege */
 	char		user[64];
@@ -622,6 +635,11 @@ void	arm_boot_delay_timer(job_t *);
 void	supervisor_handle_notify_timeout(job_t *);
 void	supervisor_socket_activate(job_t *);
 void	supervisor_shutdown_all(void);
+
+/* ---- svcj.c ---- */
+bool	svcj_wanted(const job_t *);
+int	svcj_create(job_t *);
+void	svcj_remove(job_t *);
 
 /* ---- socket_activation.c ---- */
 int	socket_bind_all(job_t *);

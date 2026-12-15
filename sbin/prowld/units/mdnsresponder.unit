@@ -11,6 +11,7 @@ label = "org.midnightbsd.mdnsresponder";
 description = "Multicast DNS responder";
 type = "daemon";
 rc_name = "mdnsresponder";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["mdnsresponder"];

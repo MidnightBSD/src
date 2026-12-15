@@ -39,6 +39,9 @@ extra_commands="reload"
 
 load_rc_config ${name}
 
+# doesn't make sense to run in a svcj: nojail keyword
+hostapd_svcj="NO"
+
 # When prowld has a unit for this hostapd it supervises it; start and stop
 # it through prowlctl(8).  Without prowld hostapd is run as before.
 hostapd_unit="hostapd${ifn:+@${ifn}}"

@@ -61,6 +61,7 @@ job_alloc(void)
 	job->pid = -1;
 	job->notify_fd = -1;
 	job->launch_fd = -1;
+	job->svcj_jid = -1;
 	job->enabled = true;
 
 	return (job);

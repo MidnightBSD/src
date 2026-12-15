@@ -20,4 +20,8 @@ set_rcvar_obsolete swapfile
 set_rcvar_obsolete geli_swap_flags
 
 load_rc_config $name
+
+# doesn't make sense to run in a svcj: nojail keyword
+addswap_svcj="NO"
+
 run_rc_command "$1"

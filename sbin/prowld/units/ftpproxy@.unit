@@ -17,6 +17,7 @@ keep_alive = true;
 instances_var = "ftpproxy_instances";
 default_instance = "default";
 rc_name = "ftpproxy";
+svcj_options = "net_basic";
 provides = ["ftp-proxy"];
 wants = ["DAEMON", "pf"];
 program = "/bin/sh";
