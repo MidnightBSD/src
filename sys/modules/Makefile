@@ -290,6 +290,7 @@ SUBDIR=	\
 	nfssvc \
 	nge \
 	nmdm \
+	ntsync \
 	nullfs \
 	${_ntb} \
 	${_nvd} \
@@ -535,6 +536,7 @@ SUBDIR+=	linsysfs
 .endif
 .if ${MACHINE_CPUARCH} == "amd64" || ${MACHINE_CPUARCH} == "i386"
 SUBDIR+=	linux
+SUBDIR+=	linux_ntsync
 .endif
 .if ${MACHINE_CPUARCH} == "aarch64" || ${MACHINE_CPUARCH} == "amd64"
 SUBDIR+=	linux64

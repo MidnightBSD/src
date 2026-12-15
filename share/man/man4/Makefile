@@ -426,6 +426,7 @@ MAN=	aac.4 \
 	${_ntb_transport.4} \
 	${_nda.4} \
 	${_if_ntb.4} \
+	ntsync.4 \
 	null.4 \
 	numa.4 \
 	${_nvd.4} \
