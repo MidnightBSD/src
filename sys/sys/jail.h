@@ -250,7 +250,8 @@ struct prison_racct {
 #define	PR_ALLOW_ADJTIME		0x00080000
 #define	PR_ALLOW_SETTIME		0x00100000
 #define	PR_ALLOW_ROUTING		0x00200000
-#define	PR_ALLOW_ALL_STATIC		0x003b87ff
+#define	PR_ALLOW_SETAUDIT		0x00800000
+#define	PR_ALLOW_ALL_STATIC		0x00bb87ff
 
 /*
  * PR_ALLOW_DIFFERENCES determines which flags are able to be
