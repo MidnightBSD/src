@@ -16,8 +16,6 @@ rcvar=rpc_lockd_enable
 command="/usr/sbin/rpc.${name}"
 start_precmd='lockd_precmd'
 
-: ${lockd_svcj_options:="net_basic"}
-
 # Make sure that we are either an NFS client or server, and that we get
 # the correct flags from rc.conf(5).
 #
@@ -28,6 +26,10 @@ lockd_precmd()
 }
 
 load_rc_config $name
+
+# The kernel refuses nlm_syscall in a jail (PRIV_NFS_LOCKD), so
+# rpc.lockd cannot run in a svcj
+lockd_svcj="NO"
 
 : ${lockd_flags:="${rpc_lockd_flags}"}
 export lockd_flags
