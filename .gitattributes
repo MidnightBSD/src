@@ -58045,7 +58045,6 @@ share/man/man4/firewire.4 -text
 share/man/man4/fla.4 -text
 share/man/man4/fpa.4 -text
 share/man/man4/full.4 svneol=native#text/plain
-share/man/man4/fwe.4 -text
 share/man/man4/fwip.4 -text
 share/man/man4/fwohci.4 -text
 share/man/man4/fxp.4 -text
@@ -65027,7 +65026,6 @@ sys/dev/filemon/filemon.c -text
 sys/dev/filemon/filemon.h -text
 sys/dev/filemon/filemon_lock.c -text
 sys/dev/filemon/filemon_wrapper.c -text
-sys/dev/firewire/00README -text
 sys/dev/firewire/firewire.c -text
 sys/dev/firewire/firewire.h -text
 sys/dev/firewire/firewire_phy.h -text
@@ -65045,8 +65043,6 @@ sys/dev/firewire/fwohcivar.h -text
 sys/dev/firewire/fwphyreg.h -text
 sys/dev/firewire/iec13213.h -text
 sys/dev/firewire/iec68113.h -text
-sys/dev/firewire/if_fwe.c -text
-sys/dev/firewire/if_fwevar.h -text
 sys/dev/firewire/if_fwip.c -text
 sys/dev/firewire/if_fwipvar.h -text
 sys/dev/firewire/sbp.c -text
@@ -70880,7 +70876,6 @@ sys/modules/filemon/Makefile -text
 sys/modules/firewire/Makefile -text
 sys/modules/firewire/Makefile.inc -text
 sys/modules/firewire/firewire/Makefile -text
-sys/modules/firewire/fwe/Makefile -text
 sys/modules/firewire/fwip/Makefile -text
 sys/modules/firewire/sbp/Makefile -text
 sys/modules/firewire/sbp_targ/Makefile -text
