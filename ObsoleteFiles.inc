@@ -39,6 +39,11 @@
 # for generating a list from a directory
 # find  /usr/lib/perl5/5.36.0 -exec echo {} \; | cut -b 2-150  | xargs printf "OLD_FILES+=%s\n"
 
+# 20261215: fwe(4) removed
+OLD_FILES+=boot/kernel/if_fwe.ko
+OLD_FILES+=usr/share/man/man4/fwe.4.gz
+OLD_FILES+=usr/share/man/man4/if_fwe.4.gz
+
 # 20261122: prowld: moused.unit and blacklistd.unit removed
 OLD_FILES+=etc/prowld/units.d/blacklistd.unit
 OLD_FILES+=etc/prowld/units.d/moused.unit
