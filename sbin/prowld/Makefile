@@ -35,6 +35,7 @@ UNITS=		units/aged.unit \
 		units/auditdistd.unit \
 		units/automountd.unit \
 		units/autounmountd.unit \
+		units/backlight.unit \
 		units/blocklistd.unit \
 		units/bootparamd.unit \
 		units/bsnmpd.unit \

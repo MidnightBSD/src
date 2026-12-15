@@ -1,0 +1,25 @@
+# backlight.unit - native prowld(8) unit for backlight(8)
+#
+# Replaces the rc.d/backlight shim: a shim whose PROVIDE is already covered
+# by a native unit is skipped.  Enable and disable it with backlight_enable
+# in rc.conf.
+#
+# A oneshot: it restores the level of every /dev/backlight device saved in
+# /var/db/backlight and exits.  It waits for kld so that DRM drivers loaded
+# from kld_list have attached.  "prowlctl stop backlight" saves the current
+# levels and "prowlctl reload backlight" restores them again, as the rc.d
+# script does.  rc.shutdown still runs "rc.d/backlight stop" at shutdown
+# because the script has the shutdown keyword, so the levels are saved then.
+
+label = "org.midnightbsd.backlight";
+description = "Save and restore backlight levels";
+type = "oneshot";
+rc_name = "backlight";
+run_at_load = true;
+nojail = true;
+provides = ["backlight"];
+wants = ["FILESYSTEMS", "kld"];
+program = "/bin/sh";
+arguments = ["-c", "rc=0\nfor dev in /dev/backlight/backlight*; do\n    [ -r \"$dev\" ] || continue\n    file=\"/var/db/backlight/${dev##*/}-state\"\n    [ -r \"$file\" ] || continue\n    /usr/bin/backlight -f \"$dev\" $(cat \"$file\") > /dev/null || rc=1\ndone\nexit $rc", "backlight"];
+stop_arguments = ["-c", "rc=0\nfor dev in /dev/backlight/backlight*; do\n    [ -r \"$dev\" ] || continue\n    /usr/bin/backlight -f \"$dev\" -q > \"/var/db/backlight/${dev##*/}-state\" 2> /dev/null || rc=1\ndone\nexit $rc", "backlight"];
+reload_arguments = ["-c", "rc=0\nfor dev in /dev/backlight/backlight*; do\n    [ -r \"$dev\" ] || continue\n    file=\"/var/db/backlight/${dev##*/}-state\"\n    [ -r \"$file\" ] || continue\n    /usr/bin/backlight -f \"$dev\" $(cat \"$file\") > /dev/null || rc=1\ndone\nexit $rc", "backlight"];
