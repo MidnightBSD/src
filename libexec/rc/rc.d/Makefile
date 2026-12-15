@@ -14,6 +14,7 @@ CONFS=	DAEMON \
 	adjkerntz \
 	aged \
 	archdep \
+	backlight \
 	bgfsck \
 	${_blacklistd} \
 	bridge \
