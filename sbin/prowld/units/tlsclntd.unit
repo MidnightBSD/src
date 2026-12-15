@@ -11,6 +11,7 @@ label = "org.midnightbsd.tlsclntd";
 description = "NFS over TLS client side daemon";
 type = "daemon";
 rc_name = "tlsclntd";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

@@ -10,6 +10,7 @@ label = "org.midnightbsd.routed";
 description = "Network RIP and router discovery routing daemon";
 type = "daemon";
 rc_name = "routed";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

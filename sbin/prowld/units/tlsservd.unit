@@ -11,6 +11,7 @@ label = "org.midnightbsd.tlsservd";
 description = "NFS over TLS server side daemon";
 type = "daemon";
 rc_name = "tlsservd";
+svcj_options = "net_basic nfsd";
 run_at_load = true;
 keep_alive = true;
 required_files = ["/etc/rpc.tlsservd/cert.pem", "/etc/rpc.tlsservd/certkey.pem"];

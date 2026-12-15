@@ -9,6 +9,7 @@ label = "org.midnightbsd.wpa_supplicant@%i";
 description = "WPA/802.11i supplicant for one interface";
 type = "daemon";
 rc_name = "wpa_supplicant";
+svcj = "no";
 run_at_load = false;
 keep_alive = {"crashed": true};
 nojail = true;

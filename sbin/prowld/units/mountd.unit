@@ -14,6 +14,7 @@ label = "org.midnightbsd.mountd";
 description = "Service remote NFS mount requests";
 type = "daemon";
 rc_name = "mountd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 provides = ["mountd"];

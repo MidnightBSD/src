@@ -11,6 +11,7 @@ label = "org.midnightbsd.gssd";
 description = "Generic Security Services Daemon";
 type = "daemon";
 rc_name = "gssd";
+svcj_options = "net_basic nfsd";
 run_at_load = true;
 keep_alive = true;
 provides = ["gssd"];

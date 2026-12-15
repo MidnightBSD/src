@@ -11,6 +11,7 @@ label = "org.midnightbsd.hastd";
 description = "Highly Available Storage daemon";
 type = "daemon";
 rc_name = "hastd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

@@ -10,6 +10,7 @@ label = "org.midnightbsd.cron";
 description = "Daemon to execute scheduled commands";
 type = "daemon";
 rc_name = "cron";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 provides = ["cron"];

@@ -11,6 +11,7 @@ label = "org.midnightbsd.zfsd";
 description = "ZFS fault management daemon";
 type = "daemon";
 rc_name = "zfsd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

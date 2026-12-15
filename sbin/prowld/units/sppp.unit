@@ -10,6 +10,7 @@ label = "org.midnightbsd.sppp";
 description = "Configure sppp(4) interfaces";
 type = "oneshot";
 rc_name = "sppp";
+svcj = "no";
 run_at_load = true;
 nojail = true;
 provides = ["sppp"];

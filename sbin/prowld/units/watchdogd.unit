@@ -13,6 +13,7 @@ label = "org.midnightbsd.watchdogd";
 description = "Watchdog daemon";
 type = "daemon";
 rc_name = "watchdogd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

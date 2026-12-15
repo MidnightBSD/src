@@ -10,6 +10,7 @@ label = "org.midnightbsd.ntpd";
 description = "Network Time Protocol daemon";
 type = "daemon";
 rc_name = "ntpd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

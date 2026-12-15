@@ -13,6 +13,7 @@ label = "org.midnightbsd.dhclient@%i";
 description = "DHCP client";
 type = "daemon";
 rc_name = "dhclient";
+svcj = "no";
 run_at_load = false;
 keep_alive = false;
 program = "/bin/sh";

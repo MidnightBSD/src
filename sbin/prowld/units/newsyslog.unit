@@ -8,6 +8,7 @@ label = "org.midnightbsd.newsyslog";
 description = "Logfile rotation";
 type = "oneshot";
 rc_name = "newsyslog";
+svcj = "no";
 run_at_load = true;
 provides = ["newsyslog"];
 wants = ["FILESYSTEMS", "mountcritremote"];

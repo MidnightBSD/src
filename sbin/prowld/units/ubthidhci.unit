@@ -9,6 +9,7 @@ label = "org.midnightbsd.ubthidhci";
 description = "Switch a Bluetooth HID proxy dongle to HCI mode";
 type = "oneshot";
 rc_name = "ubthidhci";
+svcj = "no";
 run_at_load = true;
 nojail = true;
 provides = ["ubthidhci"];

@@ -11,6 +11,7 @@ label = "org.midnightbsd.keyserv";
 description = "Server for storing private encryption keys";
 type = "daemon";
 rc_name = "keyserv";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["keyserv"];

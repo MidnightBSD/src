@@ -10,6 +10,7 @@ label = "org.midnightbsd.sdpd";
 description = "Bluetooth Service Discovery Protocol daemon";
 type = "daemon";
 rc_name = "sdpd";
+svcj = "no";
 run_at_load = true;
 keep_alive = true;
 nojail = true;

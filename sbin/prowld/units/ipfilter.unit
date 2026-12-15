@@ -11,6 +11,7 @@ label = "org.midnightbsd.ipfilter";
 description = "IP packet filter";
 type = "oneshot";
 rc_name = "ipfilter";
+svcj = "no";
 run_at_load = true;
 provides = ["ipfilter"];
 wants = ["FILESYSTEMS"];

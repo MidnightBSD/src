@@ -20,6 +20,7 @@ label = "org.midnightbsd.pf";
 description = "Packet filter";
 type = "oneshot";
 rc_name = "pf";
+svcj = "no";
 run_at_load = true;
 provides = ["pf"];
 wants = ["FILESYSTEMS", "netif", "pflog", "pfsync", "routing"];

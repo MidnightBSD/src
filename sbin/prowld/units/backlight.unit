@@ -15,6 +15,7 @@ label = "org.midnightbsd.backlight";
 description = "Save and restore backlight levels";
 type = "oneshot";
 rc_name = "backlight";
+svcj = "no";
 run_at_load = true;
 nojail = true;
 provides = ["backlight"];

@@ -11,6 +11,7 @@ label = "org.midnightbsd.lpd";
 description = "Line printer spooler daemon";
 type = "daemon";
 rc_name = "lpd";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 required_files = ["/etc/printcap"];

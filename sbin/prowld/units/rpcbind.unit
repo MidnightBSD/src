@@ -12,6 +12,7 @@ label = "org.midnightbsd.rpcbind";
 description = "Universal addresses to RPC program number mapper";
 type = "daemon";
 rc_name = "rpcbind";
+svcj_options = "net_basic";
 run_at_load = true;
 keep_alive = true;
 provides = ["rpcbind"];
