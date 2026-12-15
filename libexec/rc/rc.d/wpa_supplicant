@@ -33,6 +33,9 @@ command_args="-B -i $ifn -c $conf_file -D $driver -P $pidfile"
 required_files=$conf_file
 required_modules="wlan_wep wlan_tkip wlan_ccmp"
 
+# doesn't make sense to run in a svcj: nojail keyword
+wpa_supplicant_svcj="NO"
+
 # When prowld has a wpa_supplicant@ unit it supervises the client; start and
 # stop it through prowlctl(8).  Without prowld the client is run as before.
 # prowld runs rc.shutdown without answering prowlctl, so leave it alone then;

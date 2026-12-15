@@ -40,6 +40,9 @@ command="/usr/sbin/${name}"
 required_files="/etc/blacklistd.conf"
 start_precmd="blacklistd_prestart"
 
+# no svcj options needed
+: ${blacklistd_svcj_options:=""}
+
 blacklistd_prestart()
 {
 	echo "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@"

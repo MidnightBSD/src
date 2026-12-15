@@ -39,5 +39,8 @@ rcvar="blocklistd_enable"
 command="/usr/sbin/${name}"
 required_files="/etc/blocklistd.conf"
 
+# no svcj options needed
+: ${blocklistd_svcj_options:=""}
+
 load_rc_config $name
 run_rc_command "$1"

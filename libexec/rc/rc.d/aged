@@ -27,6 +27,10 @@ aged_prestart()
     fi
 }
 
+# aged has not been audited for running in a service jail: exclude it
+# from svcj_all_enable="YES".  It can still be enabled in rc.conf.
+: ${aged_svcj:="NO"}
+
 load_rc_config $name
 
 : ${aged_enable:="NO"}

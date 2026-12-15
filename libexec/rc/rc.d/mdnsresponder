@@ -10,6 +10,8 @@
 name=mdnsresponder
 rcvar=mdnsresponder_enable
 
+: ${mdnsresponder_svcj_options:="net_basic"}
+
 load_rc_config $name
 
 : ${mdnsresponder_enable="NO"}

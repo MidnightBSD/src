@@ -17,6 +17,9 @@ start_precmd="${name}_precmd"
 
 load_rc_config $name
 
+# doesn't make sense to run in a svcj: nojail keyword
+dhcp6c_svcj="NO"
+
 required_files="${dhcp6c_config}"
 pidfile="/var/run/${name}.pid"
 command_args="-c ${dhcp6c_config} -p ${dhcp6c_pidfile} ${dhcp6c_flags} ${dhcp6c_interfaces}"

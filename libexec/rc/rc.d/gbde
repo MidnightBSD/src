@@ -116,4 +116,8 @@ gbde_stop()
 }
 
 load_rc_config $name
+
+# doesn't make sense to run in a svcj: nojail keyword
+gbde_svcj="NO"
+
 run_rc_command "$1"
