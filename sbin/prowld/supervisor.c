@@ -1219,7 +1219,6 @@ supervisor_start(job_t *job)
 		return (-1);
 	}
 
-	prowl_log(LOG_NOTICE, "starting %s", job->label);
 	job->started_at = time(NULL);
 	job->restart_hold = false;
 	job_set_state(job, JOB_STATE_STARTING);
@@ -1299,7 +1298,7 @@ supervisor_start(job_t *job)
 		arm_watchdog_timer(job);
 	}
 
-	prowl_log(LOG_INFO, "job %s started, pid %d", job->label, (int)pid);
+	prowl_log(LOG_NOTICE, "started %s, pid %d", job->label, (int)pid);
 	return (0);
 }
 
