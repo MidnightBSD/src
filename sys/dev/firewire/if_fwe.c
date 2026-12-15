@@ -196,6 +196,8 @@ fwe_attach(device_t dev)
 	ifp->if_capenable |= IFCAP_VLAN_MTU;
 
 	FWEDEBUG(ifp, "interface created\n");
+	device_printf(dev, "fwe(4) is deprecated and is not present in "
+	    "MidnightBSD 4.2, use fwip(4)\n");
 	return (0);
 }
 
