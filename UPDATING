@@ -1,5 +1,19 @@
 Updating Information for MidnightBSD users.
 
+20261214:
+	unbound 1.26.3: fixes a crash on a crafted CNAME/RRSIG response
+	from a malicious authoritative server (CVE-2026-129515), a
+	use-after-free when a TCP or TLS client query is jostled out
+	(CVE-2026-129554), and a race on outbound TCP when an upstream
+	reply reuses an in-flight query ID (CVE-2026-134909).  Also
+	fixed, but only reachable with non-default settings: fast_reload
+	(CVE-2026-134904, CVE-2026-134918), tcp-connection-limit
+	(CVE-2026-137154) and the dns64 module (CVE-2026-134912).  The
+	DNS-over-QUIC issues (CVE-2026-131913, CVE-2026-133557,
+	CVE-2026-133569) and the DNSCrypt issue (CVE-2026-133572) do not
+	affect the base system, which is built without those features.
+	Rebuild and install world, then restart local_unbound.
+
 20261204:
 	xz 5.8.5: fixes several liblzma bugs.  The LZMA2 encoder could
 	write corrupt output, and with a dictionary smaller than 64 KiB
