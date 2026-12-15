@@ -33,6 +33,7 @@
 
 #include <sys/param.h>
 #include <sys/event.h>
+#include <sys/jail.h>
 #include <sys/procctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -822,10 +823,12 @@ run_pre_list(const job_t *job, int list, char *const *envp)
 static void
 child_setup_and_exec(job_t *job)
 {
-	/* +7: NOTIFY_SOCKET, WATCHDOG_USEC, WATCHDOG_PID,
-	 *     LISTEN_FDS, LISTEN_PID, LISTEN_FDNAMES, sentinel NULL */
+	/*
+	 * +8: _rc_svcj, NOTIFY_SOCKET, WATCHDOG_USEC, WATCHDOG_PID,
+	 * LISTEN_FDS, LISTEN_PID, LISTEN_FDNAMES, sentinel NULL
+	 */
 	char *argv[PROWL_ARGS_MAX + 2];
-	char *envp[PROWL_ENV_MAX + 7];
+	char *envp[PROWL_ENV_MAX + 8];
 	char notify_env[PROWL_PATH_MAX + 16];
 	char watchdog_usec_env[64];
 	char watchdog_pid_env[64];
@@ -871,6 +874,19 @@ child_setup_and_exec(job_t *job)
 			    "module %s: %m", job->label, ent);
 			_exit(1);
 		}
+	}
+
+	/*
+	 * Enter the service jail: after loading kernel modules, which a
+	 * jailed process cannot do, and before chroot(2) and dropping
+	 * privileges, since jail_attach(2) needs root.  An rc-shim is
+	 * never attached here: rc.subr makes its own jail.
+	 */
+	if (job->svcj_jid > 0 && job->type != JOB_TYPE_RCSHIM &&
+	    jail_attach(job->svcj_jid) == -1) {
+		syslog(LOG_ERR, "prowld: %s: cannot enter service jail %d: %m",
+		    job->label, job->svcj_jid);
+		_exit(1);
 	}
 
 	/*
@@ -973,6 +989,13 @@ child_setup_and_exec(job_t *job)
 		for (i = 0; minimal_env[i] != NULL && envc < PROWL_ENV_MAX; i++)
 			envp[envc++] = (char *)(uintptr_t)minimal_env[i];
 	}
+
+	/*
+	 * rc.subr run in the jail, such as an rc.d script's keygen in
+	 * start_pre, must not try to make a service jail of its own.
+	 */
+	if (job->svcj_jid > 0 && job->type != JOB_TYPE_RCSHIM)
+		envp[envc++] = (char *)(uintptr_t)"_rc_svcj=jailing";
 
 	if (job->type == JOB_TYPE_RCSHIM) {
 		char rcpid_env[32];
@@ -1125,7 +1148,7 @@ child_setup_and_exec(job_t *job)
 		snprintf(listen_pid_env, sizeof(listen_pid_env),
 		    "LISTEN_PID=%d", (int)getpid());
 
-		if (envc + 3 <= PROWL_ENV_MAX + 6) {
+		if (envc + 3 <= PROWL_ENV_MAX + 7) {
 			envp[envc++] = listen_fds_env;
 			envp[envc++] = listen_pid_env;
 			envp[envc++] = listen_fdnames_env;
@@ -1186,6 +1209,16 @@ supervisor_start(job_t *job)
 		return (-1);
 	}
 
+	/*
+	 * A daemon asked to run in a service jail never runs outside
+	 * one: if the jail cannot be made, the job fails.
+	 */
+	if (job->type == JOB_TYPE_DAEMON && job->sockets_count == 0 &&
+	    svcj_wanted(job) && svcj_create(job) == -1) {
+		job_set_state(job, JOB_STATE_FAILED);
+		return (-1);
+	}
+
 	prowl_log(LOG_NOTICE, "starting %s", job->label);
 	job->started_at = time(NULL);
 	job->restart_hold = false;
@@ -1204,6 +1237,7 @@ supervisor_start(job_t *job)
 		else {
 			prowl_log(LOG_WARNING, "job %s: notify socket failed",
 			    job->label);
+			svcj_remove(job);
 			job_set_state(job, JOB_STATE_FAILED);
 			return (-1);
 		}
@@ -1219,6 +1253,7 @@ supervisor_start(job_t *job)
 	if (pid == -1) {
 		prowl_log(LOG_ERR, "fork %s: %m", job->label);
 		notify_socket_close(job);
+		svcj_remove(job);
 		job_set_state(job, JOB_STATE_FAILED);
 		return (-1);
 	}
@@ -1698,6 +1733,7 @@ supervisor_replace_unit(job_t *job, job_t *replacement)
 	socket_close_all(job);
 	/* The replacement starts idle; do not keep the old job's slot. */
 	release_start_slot(job);
+	svcj_remove(job);
 	job_replace(job, replacement);
 	if (job->enabled && job->type == JOB_TYPE_TIMER) {
 		arm_periodic_timer(job);
@@ -2789,6 +2825,7 @@ supervisor_reap(pid_t pid, int status)
 		if (supervisor_rc_stop(job) == 0)
 			return;
 		job->restart_after_stop = false;
+		svcj_remove(job);
 		job_set_state(job, JOB_STATE_FAILED);
 		dag_schedule_ready();
 		return;
@@ -2799,6 +2836,12 @@ supervisor_reap(pid_t pid, int status)
 	    job->type != JOB_TYPE_RCSHIM &&
 	    (job->type != JOB_TYPE_ONESHOT || job->rc_stopping))
 		(void)supervisor_run_list(job, PROWL_CMD_POST);
+
+	/*
+	 * After stop_post, which runs in it: the next start, a restart
+	 * included, makes a new jail, as rc.subr's stop and start do.
+	 */
+	svcj_remove(job);
 
 	if (job->masked) {
 		job->rc_stopping = false;
@@ -2951,4 +2994,6 @@ supervisor_shutdown_all(void)
 		if (waitpid(-1, &st, WNOHANG) <= 0)
 			break;
 	}
+	TAILQ_FOREACH(job, &g_jobs, entries)
+		svcj_remove(job);
 }

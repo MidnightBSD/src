@@ -186,6 +186,49 @@ Octal umask (e.g.,
 The string must contain only octal digits and represent a value from
 0 through 0777.
 The default is 0022.
+.It Va svcj
+.Pq string
+How the job takes part in service jails, see
+.Sx SERVICE JAILS .
+.Dq no
+keeps it out of a service jail whatever
+.Xr rc.conf 5
+says, as an rc.d script's
+.Ql name_svcj="NO"
+does.
+.Dq explicit
+leaves it out of
+.Va svcj_all_enable ,
+so that only
+.Ar name Ns Va _svcj
+can put it in one, as
+.Ql ": ${name_svcj:="NO"}"
+does.
+Without
+.Va svcj ,
+.Ar name Ns Va _svcj
+or
+.Va svcj_all_enable
+decides.
+.It Va svcj_name
+.Pq string
+The
+.Va name
+of the unit's rc.d script, when it is not
+.Va rc_name .
+It names the service jail variables and the jail, so that they are the
+same as for the rc.d script; for example,
+.Va lockd_svcj
+rather than
+.Va rpc_lockd_svcj .
+The default is
+.Va rc_name .
+.It Va svcj_options
+.Pq string
+The service jail options used when
+.Ar name Ns Va _svcj_options
+is not set, such as
+.Dq net_basic .
 .It Va standard_in_path
 .Pq string
 File to open as the job's standard input.
@@ -647,6 +690,80 @@ For example:
 program = "/usr/sbin/ntpd";
 arguments = ["-d", "@ntpd_flags@"];
 .Ed
+.Sh SERVICE JAILS
+A daemon unit can run in a service jail, as an rc.d script does under
+.Xr rc.subr 8 ;
+see
+.Sx SERVICE JAILS
+in
+.Xr rc.conf 5 .
+It does when
+.Ar name Ns Va _svcj
+is
+.Dv YES ,
+or when that is not set,
+.Va svcj_all_enable
+is
+.Dv YES
+and the unit's
+.Va svcj
+does not exclude it.
+.Ar name Ns Va _svcj_options
+(or the unit's
+.Va svcj_options )
+and
+.Ar name Ns Va _svcj_ipaddrs
+choose what the jail may do, with the same option names as in
+.Xr rc.conf 5 .
+Here
+.Ar name
+is the unit's
+.Va svcj_name ,
+or
+.Va rc_name
+if it has none.
+These variables are read from
+.Xr rc.conf 5
+and
+.Pa rc.conf.d/ Ns Ar name
+each time the job is started.
+.Pp
+.Xr prowld 8
+creates a jail named
+.Li svcj- Ns Ar name ,
+or
+.Li svcj- Ns Ar name Ns Li _ Ns Ar instance
+for an instance of a template, before it starts the job.
+The jail shares the host's file system
+.Pq Li path=/
+and host name, has no devfs of its own, and persists while the job is
+running.
+Every process of the job runs in it:
+.Va start_pre ,
+the daemon,
+.Va stop_post ,
+and its reload, check and resync commands.
+Kernel modules from
+.Va required_modules
+are loaded before the process enters the jail.
+The jail is removed, and anything still running in it killed, once the
+job has stopped; a restart creates a new one.
+If the jail cannot be created, the job fails rather than running outside
+it.
+.Pp
+Only daemons are jailed; other kinds of unit and socket-activated daemons
+ignore these settings.
+An rc-shim job is jailed by
+.Xr rc.subr 8
+itself.
+Processes in the jail have
+.Ev _rc_svcj
+set to
+.Li jailing ,
+so that an rc.d script they run does not try to create another jail.
+.Xr prowlctl 8
+.Cm status
+shows the jail's ID.
 .Sh TEMPLATES
 A unit file whose name ends in
 .Pa @.unit
@@ -910,6 +1027,8 @@ rather than
 to restart them.
 .Sh SEE ALSO
 .Xr libucl 3 ,
+.Xr rc.conf 5 ,
+.Xr jail 8 ,
 .Xr prowld 8 ,
 .Xr prowlctl 8 ,
 .Xr prowl-generator 8

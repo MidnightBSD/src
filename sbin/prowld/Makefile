@@ -11,12 +11,13 @@ SRCS=		prowld.c \
 		dag.c \
 		supervisor.c \
 		socket_activation.c \
+		svcj.c \
 		ipc.c \
 		pid1.c
 MAN=		prowld.8 prowld.conf.5 prowl-unit.5
 
 CFLAGS+=	-I${SRCTOP}/contrib/libucl/include
-LIBADD=		ucl util crypt
+LIBADD=		ucl util crypt jail
 
 WARNS?=		6
 

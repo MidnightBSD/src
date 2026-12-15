@@ -436,6 +436,7 @@ job_to_json(const job_t *job, char *buf, size_t bufsz)
 	    "\"type\":\"%s\","
 	    "\"state\":\"%s\","
 	    "\"pid\":%d,"
+	    "\"jid\":%d,"
 	    "\"rc_name\":\"%s\","
 	    "\"enabled\":%s,"
 	    "\"restart_count\":%d,"
@@ -448,6 +449,7 @@ job_to_json(const job_t *job, char *buf, size_t bufsz)
 	    job_state_str(job_reported_state(job)),
 	    (int)(job->pid > 0 && !job->launcher ?
 	    job->pid : supervisor_shim_pid(job)),
+	    job->svcj_jid > 0 ? job->svcj_jid : 0,
 	    ercname,
 	    job->enabled ? "true" : "false",
 	    job->restart_count,
