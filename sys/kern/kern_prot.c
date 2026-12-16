@@ -962,6 +962,10 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 	if ((flags & SETCREDF_MAC_LABEL) != 0)
 		return (EOPNOTSUPP);
 #endif
+#ifdef MAC
+	mac_setcred_entered = false;
+	label = NULL;
+#endif
 	ngrp = 0;
 	groups = smallgroups;
 	if ((flags & SETCREDF_SUPP_GROUPS) != 0) {
@@ -982,8 +986,6 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 	}
 
 #ifdef MAC
-	mac_setcred_entered = false;
-	label = NULL;
 	if ((flags & SETCREDF_MAC_LABEL) != 0) {
 		error = mac_cred_label_copyin(wcred->sc_label, compat32,
 		    &label);
