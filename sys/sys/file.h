@@ -71,6 +71,8 @@ struct nameidata;
 #define	DTYPE_EVENTFD	13	/* eventfd */
 #define	DTYPE_TIMERFD	14	/* timerfd */
 #define	DTYPE_INOTIFY	15	/* inotify descriptor */
+/* 16 is DTYPE_JAILDESC in FreeBSD */
+#define	DTYPE_NTSYNC	17	/* /dev/ntsync */
 
 #ifdef _KERNEL
 
