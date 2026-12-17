@@ -951,6 +951,7 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 	struct uidinfo *uip, *ruip;
 #ifdef MAC
 	struct label *label;
+	bool mac_setcred_entered;
 #endif
 	gid_t smallgroups[CRED_SMALLGROUPS_NB], *groups;
 	int error, ngrp;
@@ -960,6 +961,10 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 #ifndef MAC
 	if ((flags & SETCREDF_MAC_LABEL) != 0)
 		return (EOPNOTSUPP);
+#endif
+#ifdef MAC
+	mac_setcred_entered = false;
+	label = NULL;
 #endif
 	ngrp = 0;
 	groups = smallgroups;
@@ -981,7 +986,6 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 	}
 
 #ifdef MAC
-	label = NULL;
 	if ((flags & SETCREDF_MAC_LABEL) != 0) {
 		error = mac_cred_label_copyin(wcred->sc_label, compat32,
 		    &label);
@@ -1013,6 +1017,11 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 	if (ngrp != 0)
 		crextend(newcred, ngrp);
 
+#ifdef MAC
+	mac_cred_setcred_enter();
+	mac_setcred_entered = true;
+#endif
+
 	/*
 	 * crcopysafe() can drop the lock to grow the group list. Reserve
 	 * enough room first, rechecking the exec barrier after each unlock.
@@ -1031,9 +1040,6 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 	}
 	oldcred = crcopysafe(p, newcred);
 
-	error = priv_check_cred(oldcred, PRIV_CRED_SETCRED);
-	if (error != 0)
-		goto fail;
 	if (uip != NULL)
 		change_euid(newcred, uip);
 	if (ruip != NULL)
@@ -1076,7 +1082,14 @@ setcred_apply(struct thread *td, u_int flags, const struct setcred *wcred,
 			goto fail;
 		mac_cred_relabel(newcred, label);
 	}
+	error = mac_cred_check_setcred(flags, oldcred, newcred);
+	if (error != 0)
+		goto fail;
 #endif
+
+	error = priv_check_cred(oldcred, PRIV_CRED_SETCRED);
+	if (error != 0)
+		goto fail;
 
 	if (!proc_set_cred_enforce_proc_lim(p, newcred)) {
 		error = EAGAIN;
@@ -1116,6 +1129,10 @@ free_inputs:
 free_groups:
 	if (groups != smallgroups)
 		free(groups, M_TEMP);
+#ifdef MAC
+	if (mac_setcred_entered)
+		mac_cred_setcred_exit();
+#endif
 	return (error);
 }
 
