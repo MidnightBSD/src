@@ -28,8 +28,11 @@
 #
 ############################################################ MAIN
 
-cat $BSDINSTALL_TMPETC/rc.conf.* >> $BSDINSTALL_TMPETC/rc.conf
-rm $BSDINSTALL_TMPETC/rc.conf.*
+for f in "$BSDINSTALL_TMPETC"/rc.conf.*; do
+	[ -f "$f" ] || continue
+	cat "$f" >> "$BSDINSTALL_TMPETC/rc.conf" || exit 1
+	rm "$f" || exit 1
+done
 
 for f in $BSDINSTALL_TMPETC/dhclient.conf.*; do
 	[ -f "$f" ] || continue
@@ -45,7 +48,22 @@ if [ -f $BSDINSTALL_TMPETC/ttys.hardening ]; then
 	rm $BSDINSTALL_TMPETC/ttys.hardening
 fi
 
-cp $BSDINSTALL_TMPETC/* $BSDINSTALL_CHROOT/etc
+cp "$BSDINSTALL_TMPETC"/* "$BSDINSTALL_CHROOT/etc" || exit 1
+
+if [ -f "$BSDINSTALL_TMPETC/.bsdinstall-desktop" ]; then
+	session_dir="$BSDINSTALL_CHROOT/usr/local/etc/X11/xinit/xinitrc.d"
+	mkdir -p "$session_dir" &&
+	    install -m 0755 "$BSDINSTALL_TMPETC/.bsdinstall-desktop" \
+	        "$session_dir/default-session.sh" || exit 1
+fi
+
+# Only suppress firstboot steps after their configuration is in place.
+for step in desktop mirror; do
+	if [ -f "$BSDINSTALL_TMPETC/.bsdinstall-$step" ]; then
+		install -m 0644 /dev/null "$BSDINSTALL_CHROOT/etc/bsdinstall-$step" ||
+		    exit 1
+	fi
+done
 
 cat $BSDINSTALL_TMPBOOT/loader.conf.* >> $BSDINSTALL_TMPBOOT/loader.conf
 rm $BSDINSTALL_TMPBOOT/loader.conf.*

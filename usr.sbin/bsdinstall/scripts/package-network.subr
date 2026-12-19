@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# The caller prepares networking in the target and supplies target_mport.
+# Keep mport's index fetch separate so a failed refresh cannot be mistaken
+# for a successful connection when an old index exists.
+network_catalog()
+{
+	target_mport index >&2 || {
+		echo "Could not download the mport repository index." >&2
+		return 1
+	}
+	target_mport -U catalog > "$workdir/mport.tsv" || {
+		echo "Could not read the mport package catalog." >&2
+		return 1
+	}
+
+	# mport emits one row per category. The installer needs one per name
+	# and a source in the fourth field, never a category as a bundle path.
+	LC_ALL=C awk -F "$TAB" '
+	BEGIN { OFS = FS }
+	NF != 4 || $1 !~ /^[A-Za-z0-9_.,+~:][A-Za-z0-9_.,+~:-]*$/ ||
+	    $2 !~ /^[A-Za-z0-9_.,+~:-]+$/ || $3 == "" { exit 1 }
+	!seen[$1]++ { print $1, $2, $3, "Network" }
+	' "$workdir/mport.tsv" > "$workdir/catalog.new" || {
+		echo "Could not prepare a valid mport catalog." >&2
+		return 1
+	}
+	if [ ! -s "$workdir/catalog.new" ]; then
+		echo "The mport repository contains no applications." >&2
+		return 1
+	fi
+
+	# Match the default DVD_PACKAGE_ROOTS order in release/Makefile.
+	# A repository may not offer every application on every architecture.
+	awk -F "$TAB" '
+	BEGIN {
+		OFS = FS
+		n = split("midnightbsd-desktop bash zsh sudo screen tmux nano vim rsync git", roots, " ")
+		for (i = 1; i <= n; i++)
+			wanted[roots[i]] = 1
+	}
+	$1 in wanted { rows[$1] = $1 OFS $2 OFS $3 }
+	END {
+		for (i = 1; i <= n; i++)
+			if (roots[i] in rows)
+				print rows[roots[i]], (roots[i] == "midnightbsd-desktop" ? "on" : "off")
+	}
+	' "$workdir/catalog.new" > "$workdir/installer.new" || return 1
+	mv "$workdir/catalog.new" "$CATALOG" &&
+	    mv "$workdir/installer.new" "$INSTALLER_LIST"
+}
