@@ -8,8 +8,9 @@ there is no third-party divergence to reconcile.
 
 To upgrade to a new version:
 
-1. Clone the upstream main branch:
+1. Clone upstream and check out the release tag:
      git clone https://github.com/midnightbsd/mport.git
+     git -C mport checkout 2.8.10
    The version is defined by MPORT_VERSION in libmport/mport_private.h.
 
 2. Use the vendor-update skill:
@@ -39,6 +40,8 @@ that must be refreshed by hand each import):
     2.8.4 added: triggers.c, abi.c.  2.8.4 also builds libmport with
     -DHAVE_CAPSICUM (upstream libmport/Makefile); lib/libmport/Makefile
     sets it unconditionally since sys/capsicum.h is always present in base.
+    Since 2.8.9, include config.c, config_merge.c and system_upgrade.c
+    and add crypto to both LIBADD and _DP_mport (src commit 27b454c1346).
   - usr.sbin/mport/Makefile and libexec/mport.*/Makefile normally need no change
     (single-source PROG builds), but re-check if upstream adds files there.
   - rescue/mport/ (added for 2.8.8) builds statically linked mport,
