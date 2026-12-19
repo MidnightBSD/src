@@ -353,10 +353,8 @@ trap true SIGINT	# This section is optional
 if [ "$NETCONFIG_DONE" != yes ]; then
 	bsdinstall netconfig	# Don't check for errors -- the user may cancel
 fi
-if [ -r /packages/installer.tsv ]; then
-	bsdinstall packages
-fi
 bsdinstall time
+bsdinstall packages
 bsdinstall services
 bsdinstall hardening
 
@@ -373,10 +371,8 @@ finalconfig() {
 		"Network" "Networking configuration" \
 		"Services" "Set daemons to run on startup" \
 		"System Hardening" "Set security options" \
-		"Time Zone" "Set system timezone"
-	if [ -r /packages/installer.tsv ]; then
-		set -- "$@" "Packages" "Install additional applications"
-	fi
+		"Time Zone" "Set system timezone" \
+		"Packages" "Install applications and configure the desktop"
 
 	exec 3>&1
 	REVISIT=$(dialog --backtitle "MidnightBSD Installer" \

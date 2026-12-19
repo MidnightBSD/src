@@ -23,7 +23,7 @@
 .\" ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 .\" POSSIBILITY OF SUCH DAMAGE.
 .\"
-.Dd November 18, 2023
+.Dd December 19, 2026
 .Dt BSDINSTALL 8
 .Os
 .Sh NAME
@@ -249,15 +249,24 @@ Interactively invokes
 .Xr adduser 8
 in the new system.
 .It Cm packages
-Installs applications into the new system from an mport repository staged in
-.Pa /packages .
-The interface offers a curated list of packages stored on the installation
-media and can search the complete repository index for packages available from
-network mirrors.
-Selected packages are installed with their dependencies, and the media index
-is copied to
-.Pa /var/db/mport/index.db
-when the new system does not already have an index.
+Installs optional applications and their dependencies into the new system.
+When a DVD repository is available in
+.Pa /packages ,
+the installer uses its index and local bundles first.
+Additional packages can be downloaded from a mirror.
+On media without a repository, the installer asks before downloading
+an index over the network.
+Users can retry a failed download, configure networking, or skip packages.
+Both modes offer recommended applications, catalog search and mirror selection.
+.Pp
+After installing
+.Pa midnightbsd-desktop ,
+the installer offers a default session and optional graphical login.
+It enables D-Bus and uses GDM for GNOME or mlogind for other desktops
+when graphical login is selected.
+These settings can be revisited under Packages in Final Configuration.
+First boot skips completed mirror and desktop setup, but still handles
+graphics hardware and the remaining first boot questions.
 .It Cm time
 Interactively sets the time, date, and time zone of the new system.
 .It Cm services

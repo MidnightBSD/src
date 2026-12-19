@@ -5,6 +5,9 @@ SCRIPTS= auto adduser bootconfig checksum config entropy \
          umount wlanconfig zfsboot
 BINDIR= ${LIBEXECDIR}/bsdinstall
 
+FILES= package-network.subr package-desktop.subr
+FILESDIR= ${BINDIR}
+
 MAN=
 
 .include <bsd.prog.mk>
