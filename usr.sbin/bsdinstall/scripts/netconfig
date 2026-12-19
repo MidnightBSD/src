@@ -166,8 +166,10 @@ if [ -n "${RESOLV_CONF}" ]; then
 	done < "${RESOLV_CONF}"
 fi
 
+# A shadow can push the provider menu off the left edge on narrow consoles.
+# Distinguish dialog errors from Escape even when running netconfig directly.
 exec 3>&1
-DNS_CHOICE=$(dialog --backtitle 'MidnightBSD Installer' \
+DNS_CHOICE=$(DIALOG_ERROR=254 dialog --no-shadow --backtitle 'MidnightBSD Installer' \
 	--title 'DNS Configuration' \
 	--menu 'Select a DNS provider or choose Manual for manual entry:' 0 0 0 \
 	'Manual' 'Enter DNS servers manually' \
@@ -178,8 +180,20 @@ DNS_CHOICE=$(dialog --backtitle 'MidnightBSD Installer' \
 	'Quad9' 'Quad9 (9.9.9.9, 149.112.112.112)' \
 	'OpenDNS' 'OpenDNS (208.67.222.222, 208.67.220.220)' \
 	2>&1 1>&3)
-if [ $? -eq $DIALOG_CANCEL ]; then DNS_CHOICE="Manual"; fi
+DNS_STATUS=$?
 exec 3>&-
+case "$DNS_STATUS" in
+"$DIALOG_OK") ;;
+"$DIALOG_CANCEL"|"$DIALOG_ESC") DNS_CHOICE="Manual" ;;
+*)
+	printf 'DNS provider menu failed (%s): %s\n' "$DNS_STATUS" "$DNS_CHOICE" >&2
+	dialog --no-shadow --backtitle 'MidnightBSD Installer' \
+	    --title 'DNS Configuration' \
+	    --msgbox 'Could not display the DNS provider menu. Switching to manual DNS configuration.' 0 0 ||
+	    exit 1
+	DNS_CHOICE="Manual"
+	;;
+esac
 
 case "$DNS_CHOICE" in
 Google)
