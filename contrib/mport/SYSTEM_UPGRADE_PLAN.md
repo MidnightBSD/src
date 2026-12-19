@@ -6,7 +6,7 @@ The package registry and bundles already distinguish `app` and `system`, and bul
 
 ## First milestone implementation
 
-The first implementation uses an offline, signed catalog and prebuilt `.mport` bundles. `system-upgrade` runs inside a jail or with `-c` against a prepared target. For a VM or host with ZFS, use `bectl` to create and mount the candidate, apply the update with the static binary, and schedule the trial boot after successful validation. The runtime and kernel packages used for the milestone were built from local release artifacts. Integration with the release producer and automatic boot environment orchestration remain follow-up work. [Command reference](mport/mport.1) · [Signed update regression test](tests/mport_system_upgrade_test)
+The first implementation uses an offline, signed catalog and prebuilt `.mport` bundles. `system-upgrade` runs inside a jail or with `-c` against a prepared target. MidnightBSD `src` includes a `stage-packages` target and imports the updater in mport 2.8.9. [Command reference](mport/mport.1) · [Signed update regression test](tests/mport_system_upgrade_test) · [Release build integration](https://github.com/MidnightBSD/src/pull/724) · [mport vendor import](https://github.com/MidnightBSD/src/pull/725)
 
 ## FreeBSD pkgbase reference
 
@@ -60,7 +60,7 @@ kernel clibs runtime
 
 The prototype restores staged file attributes from the selected metadata in a temporary tree and publishes the bundles with their signed catalog. It selects non-debug groups and leaves generated account databases, host keys, and update state to the target. It gives each managed configuration its own inode in the package so that updating a default such as `/root/.profile` leaves its staged hardlink alias independent. The profile must describe the release's dependency closure.
 
-Regular payloads carry file flags and preserve hardlink groups within a bundle. Directory entries carry ownership and mode through `@dir`. System finalization validates `/var/empty` when it is in the signed package set and applies `schg` while preserving its other flags. General directory flag metadata remains future work. The script currently runs independently of `/usr/src/release`. Release integration needs a complete same-build world and kernel profile that includes the static updater and can boot from package payloads.
+Regular payloads carry file flags and preserve hardlink groups within a bundle. Directory entries carry ownership and mode through `@dir`. System finalization validates `/var/empty` when it is in the signed package set and applies `schg` while preserving its other flags. General directory flag metadata remains future work.
 
 ## 3. Plan the complete system update
 
@@ -74,6 +74,20 @@ Regular payloads carry file flags and preserve hardlink groups within a bundle. 
 2. Apply the verified plan in the inactive root using the static updater. Stage new files and preserve live configuration before replacing anything. Keep the operation state recoverable across interruption. Package metadata, configuration baselines, and filesystem changes must describe the same completed update before the candidate can be activated.
 3. Run finalization inside the target root with no service restarts on the running system. Rebuild password and services databases and kernel module hints as needed. Validate the resulting files, required account and group entries, kernel and modules, and boot prerequisites. Block activation on validation failures or unresolved boot- or login-critical configuration conflicts.
 4. Make the candidate available for a trial boot after successful validation. Retain the previous boot environment for rollback and verify that the registry and files revert together. Exercise recovery with the actual `/rescue/mport` shipped on the test image. [FreeBSD boot environment workflow](https://docs.freebsd.org/en/books/handbook/cutting-edge/#major-upgrade-with-zfs)
+
+### Automated ZFS trial boot
+
+Run `/rescue/mport system-upgrade --boot-environment NAME catalog signature public-key` on a same-release ZFS host whose operating system is already registered in mport. The updater requires a single root filesystem with no additional live mounts except `/dev`. Keep package and configuration changes paused until accepting or discarding the trial. The updater checks the source registry and its journals for changes during cloning and application.
+
+The command stages the verified bundles, creates a new clone of the current default boot environment, and applies and finalizes the update inside the clone. After unmounting the validated candidate it schedules a one-time boot. Reboot to test it, then use `bectl activate NAME` to keep the candidate or reboot again to return to the original default. Use `bectl activate -T` to cancel a scheduled trial before reboot. If the apply fails or is interrupted, use `bectl list` to find the retained candidate. Mount it for review, or unmount it and retry with a fresh name.
+
+### Kernel-first UFS2 update
+
+Start with a registered same-release system on a single UFS2 root filesystem with no additional mounts except `/dev`. `/rescue/mport system-upgrade --ufs-kernel catalog signature public-key` verifies and saves the complete update and checks the installed package set. It extracts the new kernel package into a private root, generates module hints, saves the old kernel and modules in `/boot/kernel.old`, and schedules the staged kernel for one boot with `nextboot`. The original default kernel, world, and package registrations stay in use until the second phase. The signed catalog, bundles, and trial token are saved in `/var/db/mport/system-ufs` so the update can finish without the source repository.
+
+Reboot into the staged kernel and use `/rescue/mport system-upgrade --ufs-world` in single-user mode with the root mounted read-write. The command verifies the kernel path, trial token, and signed kernel digest, then revalidates the saved catalog before applying it. Resolve configuration conflicts during the trial boot with `--ufs-resolve`, then repeat `--ufs-world` to complete finalization. A failed kernel trial can return to the original kernel and world on the next reboot. Recovery after interruption during world installation requires restoring the root and package registry from a verified backup on separate storage. [Command reference](mport/mport.1)
+
+The amd64 BIOS/GPT QEMU pilot used one UFS2 root partition. It verified the preserved kernel and modules in `kernel.old`, refusal to apply userland before the trial, and fallback on the next reboot when userland installation was skipped. It also verified module loading during the trial, rejection of a modified saved catalog, offline userland installation, configuration merge and conflict resolution, and reboot into the new default kernel. UEFI validation remains open.
 
 ## First milestone acceptance checks
 
