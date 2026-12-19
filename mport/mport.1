@@ -171,6 +171,9 @@
 .Op Ar pattern ...
 .Pp
 .Nm
+.Cm catalog
+.Pp
+.Nm
 .Cm search
 .Ar query ...
 .Pp
@@ -196,6 +199,24 @@
 .Op Fl n
 .Op Fl -bootstrap
 .Ar catalog signature public-key
+.Pp
+.Nm
+.Cm system-upgrade
+.Fl -boot-environment Ar name
+.Ar catalog signature public-key
+.Pp
+.Nm
+.Cm system-upgrade
+.Fl -ufs-kernel
+.Ar catalog signature public-key
+.Pp
+.Nm
+.Cm system-upgrade
+.Fl -ufs-world
+.Pp
+.Nm
+.Cm system-upgrade
+.Fl -ufs-resolve Ar path
 .Pp
 .Nm
 .Cm system-upgrade
@@ -628,6 +649,14 @@ The
 package-file mode is not supported by
 .Nm
 in this version.
+.It Cm catalog
+Print one tab-separated line per application version and category in the
+repository index, ordered by package name, version and category.
+The fields are package name, version, comment and category.
+Control characters in comments are replaced with spaces.
+An empty comment defaults to the package name.
+Packages without category information, including those in older indexes,
+use a single dash for the category.
 .It Cm search Ar query ...
 Search package names and descriptions.
 Glob patterns such as
@@ -689,9 +718,76 @@ Review and edit the live file, run
 .Cm system-upgrade Fl -resolve Ar path ,
 and rerun the signed update to complete validation.
 Restore or discard the inactive root after an interrupted apply.
-For a boot environment, use
+.Pp
+On a ZFS host, run
+.Cm system-upgrade Fl -boot-environment Ar name catalog signature public-key
+as root to clone the running environment, apply the signed update in the clone,
+and schedule a one-time boot with
+.Xr bectl 8 .
+Catalog, signature, and key paths are evaluated on the running system.
+Use a new environment name and an already registered base system on a single
+ZFS root filesystem with no other mounts except
+.Pa /dev .
+The running environment must be the permanent boot default with no trial
+pending.
+Stop package and configuration changes before staging and keep them paused
+until the trial has been accepted or discarded.
+.Pp
+Reboot to try the candidate.
+A later reboot returns to the previous default unless the administrator promotes
+the candidate with
+.Cm bectl activate Ar name .
+To cancel a scheduled trial, run
+.Cm bectl activate Fl T .
+An application error or unresolved configuration conflict leaves the candidate
+available for inspection.
+After an interruption, inspect the boot environments with
+.Cm bectl list ,
+unmount the failed candidate if necessary, and choose a new name when retrying.
+To review a retained candidate manually, use
 .Xr bectl 8
-to mount the candidate before applying and to activate it after successful validation.
+to mount it and use the prepared-root workflow above.
+.Pp
+On a host with a single UFS root filesystem, no additional mounts except
+.Pa /dev ,
+and an already registered base, run
+.Cm system-upgrade Fl -ufs-kernel Ar catalog signature public-key
+to stage an update that contains a new kernel and matching modules in one
+system package under
+.Pa /boot/kernel .
+The command verifies and stores the complete signed update under
+.Pa /var/db/mport/system-ufs .
+It saves the current kernel and modules as
+.Pa /boot/kernel.old
+and uses
+.Xr nextboot 8
+to try the new kernel from an alternate directory for one boot.
+An existing
+.Pa kernel.old
+directory is saved with a unique suffix.
+Keep a verified backup of the root filesystem on separate storage.
+.Pp
+Reboot into the staged kernel and run
+.Cm /rescue/mport system-upgrade Fl -ufs-world
+in single-user mode with the root mounted read-write.
+The command verifies which kernel booted, rechecks the saved update, and
+installs the remaining packages and the new default kernel.
+Reboot again to use the new default kernel directory.
+After this reboot the alternate trial kernel directory can be removed.
+.Pp
+For a configuration conflict, review and edit the live file during the trial
+boot, then run
+.Cm system-upgrade Fl -ufs-resolve Ar path ,
+then run
+.Cm system-upgrade Fl -ufs-world
+again to complete finalization.
+If the trial kernel fails, reboot into the original default kernel.
+To abandon a staged update before starting userland installation, boot the
+original kernel, clear the trial with
+.Cm nextboot Fl D ,
+and remove the staged update directory.
+After an interrupted userland installation, restore the root filesystem,
+including the package registry, from the verified backup.
 .It Cm verify Oo Fl d Oc Oo Fl r Oc Op Ar package ...
 Verify that installed package files have not been deleted or modified.
 If package names are provided, verify only those packages.
