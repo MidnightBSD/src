@@ -1,12 +1,9 @@
 #!/bin/sh
 #
-# This sample installs a short list of packages from the main HTTP site.
+# This sample installs a short list of packages from the mport repository.
 #
 [ "$_SCRIPT_SUBR" ] || . /usr/share/bsdconfig/script.subr || exit 1
 nonInteractive=1
-_httpPath=http://pkg.midnightbsd.org
-mediaSetHTTP
-mediaOpen
 for package in wget bash rsync; do
-	packageAdd
+	packageAdd || exit 1
 done
