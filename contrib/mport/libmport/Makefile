@@ -10,7 +10,8 @@ SRCS=	asset.c bundle_write.c bundle_read.c plist.c color.c create_primative.c db
     	fetch.c index.c index_depends.c install.c clean.c setting.c  \
    		stats.c update.c upgrade.c verify.c lock.c mkdir.c import_export.c \
    		annotation.c autoremove.c audit.c ping.c message.c service.c list.c \
-		query.c lua.c lua_scripts.c triggers.c age.c mtree.c shlib.c ports.c abi.c
+		query.c lua.c lua_scripts.c triggers.c age.c mtree.c shlib.c ports.c abi.c \
+		config.c config_merge.c system_upgrade.c
 INCS=	mport.h
 
 CFLAGS+=	-I${.CURDIR} -I ../external/tllist/ -I ../external/lua/src/ -I/usr/include/private/ucl -I/usr/include/ucl -I/usr/include/private/zstd
@@ -25,9 +26,9 @@ WARNS=	3
 
 MK_PROFILE=no
 
-LIBADD=	md archive lzma z elf fetch sqlite3 ucl pthread util zstd
+LIBADD=	md crypto archive lzma z elf fetch sqlite3 ucl pthread util zstd
 
-LDFLAGS+=	-lmd -larchive -llzma -lz -lelf -lfetch -lsqlite3 -lpthread -lprivateucl -lutil -lprivatezstd -l:liblua.a -L ${.CURDIR}/../liblua
+LDFLAGS+=	-lmd -lcrypto -larchive -llzma -lz -lelf -lfetch -lsqlite3 -lpthread -lprivateucl -lutil -lprivatezstd -l:liblua.a -L ${.CURDIR}/../liblua
 
 .include "${.CURDIR}/../mk/sanitize.mk"
 

@@ -62,6 +62,13 @@ mport_update_primative(mportInstance *mport, const char *filename)
 		RETURN_CURRENT_ERROR;
 	}
 
+	for (int i = 0; pkgs[i] != NULL; i++) {
+		if (mport_check_mutation_type(mport, pkgs[i]) != MPORT_OK) {
+			mport_pkgmeta_vec_free(pkgs);
+			mport_bundle_read_finish(mport, bundle);
+			RETURN_CURRENT_ERROR;
+		}
+	}
 	packs_start = pkgs;
 	for (int i = 0; *(pkgs + i) != NULL; i++) {
 		pkg = pkgs[i];
@@ -93,7 +100,7 @@ mport_update_primative(mportInstance *mport, const char *filename)
 			continue;
 		}
 
-		int flag = MPORT_PRECHECK_CONFLICTS;
+		int flag = MPORT_PRECHECK_CONFLICTS | MPORT_PRECHECK_PROTECTED_FILES;
 		if (!mport->ignoreMissing)
 			flag = flag | MPORT_PRECHECK_DEPENDS;
 		if (!mport->force)

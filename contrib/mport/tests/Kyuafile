@@ -6,6 +6,7 @@ atf_test_program{name="mport_create_test", }
 atf_test_program{name="mport_libexec_test", }
 atf_test_program{name="mport_cli_test", }
 atf_test_program{name="mport_rescue_test", }
+atf_test_program{name="mport_system_upgrade_test", }
 atf_test_program{name="mport_audit_test", }
 atf_test_program{name="mport_confirm_test", }
 atf_test_program{name="mport_db_test", }

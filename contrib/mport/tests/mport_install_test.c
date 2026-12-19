@@ -2471,6 +2471,9 @@ ATF_TC_BODY(install_records_system_type, tc)
 	pkg_type = MPORT_TYPE_SYSTEM;
 	pkgfile = create_test_package(mport);
 
+	ATF_REQUIRE_EQ(
+	    MPORT_ERR_FATAL, mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT));
+	mport->systemTransaction = true;
 	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
 	    "%s", mport_err_string());
 	ATF_REQUIRE_EQ(1, count_pkg_of_type(mport, PKG_NAME, MPORT_TYPE_SYSTEM));
@@ -2539,8 +2542,20 @@ ATF_TC_BODY(update_keeps_system_type, tc)
 	oldfile = create_package_version(mport, PKG_NAME, "1.0", NULL);
 	newfile = create_package_version(mport, PKG_NAME, "2.0", NULL);
 
+	ATF_REQUIRE_EQ(
+	    MPORT_ERR_FATAL, mport_install_primative(mport, oldfile, NULL, MPORT_EXPLICIT));
+	mport->systemTransaction = true;
 	ATF_REQUIRE_MSG(mport_install_primative(mport, oldfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
 	    "%s", mport_err_string());
+	mport->systemTransaction = false;
+	ATF_REQUIRE_EQ(MPORT_ERR_FATAL, mport_update_primative(mport, newfile));
+	mport->systemTransaction = true;
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_do(
+		mport->db, "CREATE TEMP TABLE system_paths (path TEXT PRIMARY KEY, pkg TEXT)"));
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_do(
+		mport->db, "INSERT INTO temp.system_paths VALUES (%Q,%Q)", PKG_FILE_ABS, PKG_NAME));
 	ATF_REQUIRE_MSG(
 	    mport_update_primative(mport, newfile) == MPORT_OK, "%s", mport_err_string());
 	ATF_REQUIRE_STREQ("2.0", installed_version(mport, PKG_NAME));
@@ -2572,9 +2587,12 @@ ATF_TC_BODY(upgrade_skips_system_packages, tc)
 	mport = create_test_instance();
 	pkg_type = MPORT_TYPE_SYSTEM;
 	file = create_package_version(mport, PKG_NAME, "1.0", NULL);
+	ATF_REQUIRE_EQ(MPORT_ERR_FATAL, mport_install_primative(mport, file, NULL, MPORT_EXPLICIT));
+	mport->systemTransaction = true;
 	ATF_REQUIRE_MSG(mport_install_primative(mport, file, NULL, MPORT_EXPLICIT) == MPORT_OK,
 	    "%s", mport_err_string());
 
+	mport->systemTransaction = false;
 	shown_messages[0] = '\0';
 	mport->msg_cb = capture_message;
 

@@ -168,6 +168,20 @@ recorded.
 .It Fl x Ar deprecated-message
 Deprecation message to record in the package metadata.
 .El
+.Sh MANAGED CONFIGURATION
+A system package can mark a regular configuration file with
+.Li @config path
+in its packing list.
+Use
+.Li @config(owner,group,mode) path
+to override the file's packaged attributes.
+The signed system updater saves the shipped default to use in three-way
+merges during later updates.
+Bundles with managed configuration use format version 7.
+Other bundles continue to use format version 6.
+See
+.Xr mport 1
+for update and conflict resolution commands.
 .Sh SHARED LIBRARIES
 Every regular file in the package is read as an ELF object.
 An object carrying a
