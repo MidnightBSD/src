@@ -58,7 +58,7 @@ struct ohash { };
 #define MPORT_BUNDLE_VERSION 6
 #define MPORT_BUNDLE_VERSION_STR "6"
 #define MPORT_BUNDLE_CONFIG_VERSION 7
-#define MPORT_VERSION "2.8.9"
+#define MPORT_VERSION "2.8.10"
 
 #define MPORT_SETTING_MIRROR_REGION "mirror_region"
 #define MPORT_SETTING_TARGET_OS "target_os"
@@ -93,6 +93,12 @@ int mport_config_verify(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char 
 int mport_config_resolve(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *);
 int mport_system_upgrade(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *,
     /*@notnull@*/ const char *, /*@notnull@*/ const char *, bool, bool);
+int mport_system_upgrade_bootenv(/*@notnull@*/ char *, /*@notnull@*/ const char *,
+    /*@notnull@*/ const char *, /*@notnull@*/ const char *, mportVerbosity);
+
+int mport_system_upgrade_ufs(/*@notnull@*/ mportInstance *, /*@null@*/ const char *,
+    /*@null@*/ const char *, /*@null@*/ const char *);
+int mport_system_upgrade_ufs_resolve(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *);
 
 /* schema */
 int mport_generate_master_schema(sqlite3 *);

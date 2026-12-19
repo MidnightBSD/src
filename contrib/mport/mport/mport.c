@@ -122,7 +122,6 @@ static int audit(/*@notnull@*/ mportInstance *, bool);
 
 static int audit_package(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *, bool);
 
-static int selectMirror(/*@notnull@*/ mportInstance *mport);
 
 static mportPackageMeta **lookup_package(
     /*@notnull@*/ mportInstance *mport, /*@null@*/ const char *packageName);
@@ -343,12 +342,32 @@ main(int argc, char *argv[])
 	argv += optind;
 
 	bool system_command = argc > 0 && strcmp(argv[0], "system-upgrade") == 0;
+	bool ufs_kernel = system_command && argc > 1 && strcmp(argv[1], "--ufs-kernel") == 0;
+	bool ufs_world = system_command && argc > 1 && strcmp(argv[1], "--ufs-world") == 0;
+	bool ufs_resolve = system_command && argc > 1 && strcmp(argv[1], "--ufs-resolve") == 0;
+	bool ufs_command = ufs_kernel || ufs_world || ufs_resolve;
 	if (system_command) {
 		int jailed = 0;
 		size_t len = sizeof(jailed);
 		if (geteuid() != 0)
 			errx(EXIT_FAILURE, "system-upgrade requires root");
-		if (chroot_path == NULL &&
+		if (argc > 1 && strcmp(argv[1], "--boot-environment") == 0) {
+			if (chroot_path != NULL || argc != 6)
+				errx(EXIT_FAILURE,
+				    "Usage: system-upgrade --boot-environment name catalog signature key");
+			if (mport_system_upgrade_bootenv(argv[2], argv[3], argv[4], argv[5],
+				mport_verbosity(quiet, verbose, brief)) != MPORT_OK)
+				errx(EXIT_FAILURE, "%s", mport_err_string());
+			return EXIT_SUCCESS;
+		}
+		if (ufs_command &&
+		    (chroot_path != NULL ||
+			argc !=
+			    (ufs_kernel		? 5 :
+				    ufs_resolve ? 3 :
+						  2)))
+			errx(EXIT_FAILURE, "Invalid arguments for system-upgrade %s", argv[1]);
+		if (!ufs_command && chroot_path == NULL &&
 		    (sysctlbyname("security.jail.jailed", &jailed, &len, NULL, 0) == -1 || !jailed))
 			errx(EXIT_FAILURE,
 			    "system-upgrade requires a jail or -c with an inactive target root");
@@ -570,7 +589,14 @@ main(int argc, char *argv[])
 		loadIndex(mport);
 		resultCode = mport_upgrade(mport);
 	} else if (system_command) {
-		resultCode = system_upgrade_command(mport, argc, argv);
+		if (ufs_kernel)
+			resultCode = mport_system_upgrade_ufs(mport, argv[2], argv[3], argv[4]);
+		else if (ufs_world)
+			resultCode = mport_system_upgrade_ufs(mport, NULL, NULL, NULL);
+		else if (ufs_resolve)
+			resultCode = mport_system_upgrade_ufs_resolve(mport, argv[2]);
+		else
+			resultCode = system_upgrade_command(mport, argc, argv);
 		if (resultCode != MPORT_OK)
 			warnx("%s", mport_err_string());
 	} else if (!strcmp(cmd, "annotate")) {
@@ -805,6 +831,15 @@ main(int argc, char *argv[])
 		if (resultCode != MPORT_OK) {
 			fprintf(stderr, "Unable to fetch index: %s\n", mport_err_string());
 		}
+	} else if (!strcmp(cmd, "catalog")) {
+		if (argc != 1) {
+			mport_instance_free(mport);
+			usage();
+		}
+		loadIndex(mport);
+		resultCode = mport_index_print_catalog(mport, stdout);
+		if (resultCode != MPORT_OK)
+			warnx("%s", mport_err_string());
 	} else if (!strcmp(cmd, "search")) {
 		loadIndex(mport);
 		searchQuery = calloc((size_t)argc, sizeof(char *));
@@ -881,7 +916,9 @@ main(int argc, char *argv[])
 				resultCode = mport_err_code();
 			} else {
 				loadIndex(mport);
-				resultCode = selectMirror(mport);
+				resultCode = mport_index_select_fastest_mirror(mport);
+				if (resultCode != MPORT_OK)
+					warnx("%s", mport_err_string());
 			}
 		}
 	} else if (!strcmp(cmd, "cpe")) {
@@ -1174,6 +1211,10 @@ usage(void)
 	    "    update [package]            Update installed package(s)\n"
 	    "    upgrade                     Upgrade all outdated packages\n"
 	    "    system-upgrade [-n] [--bootstrap] catalog signature key\n"
+	    "    system-upgrade --boot-environment name catalog signature key\n"
+	    "    system-upgrade --ufs-kernel catalog signature key\n"
+	    "    system-upgrade --ufs-world\n"
+	    "    system-upgrade --ufs-resolve path\n"
 	    "    system-upgrade --resolve path\n"
 	    "    autoremove                  Remove automatically installed packages\n"
 	    "    clean                       Clean package cache\n"
@@ -1181,6 +1222,7 @@ usage(void)
 	    "      -d                            Check for missing dependencies and shared libraries\n"
 	    "    deleteall                   Remove all installed packages\n\n"
 	    "  Information:\n"
+	    "    catalog                     List available applications as TSV\n"
 	    "    search <query>              Search for packages\n"
 	    "    query [-aCgix] [-e expr] <format> [pattern ...]\n"
 	    "    info [-bBe] <package>       Display package information\n"
@@ -1361,62 +1403,6 @@ lookupIndex(/*@notnull@*/ mportInstance *mport, /*@notnull@*/ const char *packag
 	}
 
 	return (indexEntries);
-}
-
-static int
-selectMirror(/*@notnull@*/ mportInstance *mport)
-{
-	mportMirrorEntry **mirrorEntry = NULL;
-	mportMirrorEntry **mirrorEntry_orig = NULL;
-	char hostname[256];
-
-	mport_index_mirror_list(mport, &mirrorEntry);
-	mirrorEntry_orig = mirrorEntry;
-
-	long fastest = 1000;
-	const char *country = "us";
-
-	while (mirrorEntry != NULL && *mirrorEntry != NULL) {
-		const char *url = (*mirrorEntry)->url;
-		/* Extract the host from "scheme://host/path"; tolerate a
-		   missing scheme or path in remote-supplied mirror data. */
-		const char *host = strstr(url, "://");
-		host = (host != NULL) ? host + 3 : url;
-
-		strlcpy(hostname, host, sizeof(hostname));
-		char *end = strchr(hostname, '/');
-		if (end != NULL) {
-			*end = '\0';
-		}
-
-		if (hostname[0] == '\0') {
-			mirrorEntry++;
-			continue;
-		}
-
-		mport_call_msg_cb(mport, "Trying mirror %s %s", (*mirrorEntry)->country, hostname);
-		long rtt = ping(hostname);
-
-		if (rtt != -1 && rtt < fastest) {
-			fastest = rtt;
-			country = (*mirrorEntry)->country;
-		}
-
-		mirrorEntry++;
-	}
-
-	mport_call_msg_cb(mport, "Using mirror %s with rtt %ld ms\n", country, fastest);
-	int result = mport_setting_set(mport, MPORT_SETTING_MIRROR_REGION, country);
-
-	if (result != MPORT_OK) {
-		warnx("%s", mport_err_string());
-		mport_index_mirror_entry_free_vec(mirrorEntry_orig);
-		return mport_err_code();
-	}
-
-	mport_index_mirror_entry_free_vec(mirrorEntry_orig);
-
-	return MPORT_OK;
 }
 
 static int

@@ -1,5 +1,8 @@
 Updating Information for MidnightBSD users.
 
+20261219:
+	mport 2.8.10
+
 20261215:
 	ntsync(4): NT-like synchronization primitives for Wine and Proton,
 	from FreeBSD 15.2.  Load it with ntsync_load="YES" in

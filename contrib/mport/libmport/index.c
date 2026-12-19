@@ -447,6 +447,69 @@ mport_index_print_mirror_list(mportInstance *mport)
 	return MPORT_OK;
 }
 
+/* Stream application metadata without allocating a vector of the entire index. */
+MPORT_PUBLIC_API int
+mport_index_print_catalog(/*@notnull@*/ mportInstance *mport, /*@notnull@*/ FILE *out)
+{
+	sqlite3_stmt *stmt = NULL;
+	int categories, step, ret = MPORT_OK;
+
+	if (mport == NULL || out == NULL)
+		RETURN_ERROR(MPORT_ERR_FATAL, "Invalid catalog arguments");
+	MPORT_CHECK_FOR_INDEX(mport, "mport_index_print_catalog()")
+
+	/* Older repositories have no category table. */
+	if (mport_db_count(mport->db, &categories,
+		"SELECT count(*) FROM idx.sqlite_master "
+		"WHERE type='table' AND name='package_categories'") != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+	if (mport_db_prepare(mport->db, &stmt,
+		"SELECT p.pkg, p.version, coalesce(nullif(p.comment,''),p.pkg), %s "
+		"FROM idx.packages AS p %s WHERE p.type=0 ORDER BY 1,2,4",
+		categories ? "coalesce(nullif(c.category,''),'-')" : "'-'",
+		categories ? "LEFT JOIN idx.package_categories AS c "
+			     "ON c.pkg=p.pkg AND c.version=p.version" :
+			     "") != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+
+	while ((step = sqlite3_step(stmt)) == SQLITE_ROW) {
+		for (int col = 0; col < 4; col++) {
+			/*@observer@*/ const unsigned char *field = sqlite3_column_text(stmt, col);
+			if (field == NULL) {
+				ret = SET_ERROR(MPORT_ERR_FATAL, "Invalid catalog field");
+				goto done;
+			}
+			int len = sqlite3_column_bytes(stmt, col);
+			for (int i = 0; i < len; i++) {
+				unsigned char ch = field[i];
+				if (ch < ' ' || ch == 127) {
+					if (col != 2) {
+						ret = SET_ERROR(
+						    MPORT_ERR_FATAL, "Invalid catalog identifier");
+						goto done;
+					}
+					ch = ' ';
+				}
+				if (fputc(ch, out) == EOF)
+					goto write_error;
+			}
+			if (fputc(col == 3 ? '\n' : '\t', out) == EOF)
+				goto write_error;
+		}
+	}
+	if (step != SQLITE_DONE)
+		ret = SET_ERROR(MPORT_ERR_FATAL, sqlite3_errmsg(mport->db));
+	else if (fflush(out) == EOF)
+		goto write_error;
+	goto done;
+
+write_error:
+	ret = SET_ERROR(MPORT_ERR_FATAL, "Cannot write package catalog");
+done:
+	sqlite3_finalize(stmt);
+	return ret;
+}
+
 MPORT_PUBLIC_API int
 mport_index_mirror_list(mportInstance *mport, mportMirrorEntry ***entry_vec)
 {
@@ -513,6 +576,43 @@ mport_index_mirror_list(mportInstance *mport, mportMirrorEntry ***entry_vec)
 
 DONE:
 	sqlite3_finalize(stmt);
+	return ret == SQLITE_DONE ? MPORT_OK : ret;
+}
+
+MPORT_PUBLIC_API int
+mport_index_select_fastest_mirror(/*@in@*/ /*@null@*/ mportInstance *mport)
+{
+	/*@only@*/ mportMirrorEntry **mirrors = NULL;
+	char hostname[256];
+	long fastest = 1000;
+	/*@observer@*/ const char *country = "us";
+	int ret;
+
+	if ((ret = mport_index_mirror_list(mport, &mirrors)) != MPORT_OK) {
+		mport_index_mirror_entry_free_vec(mirrors);
+		return ret;
+	}
+
+	for (mportMirrorEntry **entry = mirrors; entry != NULL && *entry != NULL; entry++) {
+		const char *host = strstr((*entry)->url, "://");
+		host = host != NULL ? host + 3 : (*entry)->url;
+		strlcpy(hostname, host, sizeof(hostname));
+		char *path = strchr(hostname, '/');
+		if (path != NULL)
+			*path = '\0';
+		if (hostname[0] == '\0')
+			continue;
+		mport_call_msg_cb(mport, "Trying mirror %s %s", (*entry)->country, hostname);
+		long rtt = ping(hostname);
+		if (rtt != -1 && rtt < fastest) {
+			fastest = rtt;
+			country = (*entry)->country;
+		}
+	}
+
+	mport_call_msg_cb(mport, "Using mirror %s with rtt %ld ms\n", country, fastest);
+	ret = mport_setting_set(mport, MPORT_SETTING_MIRROR_REGION, country);
+	mport_index_mirror_entry_free_vec(mirrors);
 	return ret;
 }
 

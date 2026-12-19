@@ -291,9 +291,58 @@ staged_catalog_cleanup()
 	fi
 }
 
+atf_test_case boot_environment_arguments
+boot_environment_arguments_head()
+{
+	atf_set "require.user" "root"
+	atf_set "require.progs" "sysctl"
+	atf_set "descr" "Boot environment mode rejects a prepared root and invalid candidate names"
+}
+
+boot_environment_arguments_body()
+{
+	mport="$(atf_get_srcdir)/../rescue/mport/mport"
+	[ -x "$mport" ] || atf_skip "static mport was not built"
+
+	atf_check -s not-exit:0 -e match:'Usage: system-upgrade --boot-environment' \
+	    "$mport" system-upgrade --boot-environment candidate
+	atf_check -s not-exit:0 -e match:'Usage: system-upgrade --boot-environment' \
+	    "$mport" -c missing system-upgrade --boot-environment candidate catalog sig key
+	# Name validation precedes the ZFS and input checks on the host.
+	if [ "$(sysctl -n security.jail.jailed)" = 0 ]; then
+		atf_check -s not-exit:0 -e match:'Invalid boot environment name' \
+		    "$mport" system-upgrade --boot-environment ../candidate catalog sig key
+	else
+		atf_check -s not-exit:0 -e match:'require root on the ZFS host' \
+		    "$mport" system-upgrade --boot-environment candidate catalog sig key
+	fi
+}
+
+atf_test_case ufs_upgrade_arguments
+ufs_upgrade_arguments_head()
+{
+	atf_set "require.user" "root"
+	atf_set "descr" "UFS update stages reject a prepared root or incompatible arguments"
+}
+
+ufs_upgrade_arguments_body()
+{
+	mport="$(atf_get_srcdir)/../rescue/mport/mport"
+	[ -x "$mport" ] || atf_skip "static mport was not built"
+
+	atf_check -s not-exit:0 -e match:'Invalid arguments for system-upgrade --ufs-kernel' \
+	    "$mport" system-upgrade --ufs-kernel catalog sig
+	atf_check -s not-exit:0 -e match:'Invalid arguments for system-upgrade --ufs-world' \
+	    "$mport" -c missing system-upgrade --ufs-world
+	atf_check -s not-exit:0 -e match:'Invalid arguments for system-upgrade --ufs-resolve' \
+	    "$mport" system-upgrade --ufs-resolve
+}
+
 atf_init_test_cases()
 {
 	atf_add_test_case managed_config
 	atf_add_test_case system_links_and_flags
 	atf_add_test_case staged_catalog
+	atf_add_test_case boot_environment_arguments
+	atf_add_test_case ufs_upgrade_arguments
 }
