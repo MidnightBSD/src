@@ -124,17 +124,27 @@ fb_read()
 	return 1
 }
 
+# bsdinstall records completed steps with empty regular files.  Never
+# interpret their contents or follow links when deciding what to skip.
+installer_receipt()
+{
+	[ ! -L "$1" ] && [ -f "$1" ] && [ ! -s "$1" ]
+}
+
 firstboot_start()
 {
 	local lsuffix
 	local red
 	local yellow
-	local receipt
+	local receipt marker mirror_receipt desktop_receipt
+	local installgui="" desktop_done=no
 
 	lsuffix="\e[0m"
 	red="\e[1;31;40m"
 	yellow="\e[1;33;40m"
 	receipt="/etc/fbreceipt"
+	mirror_receipt="/etc/bsdinstall-mirror"
+	desktop_receipt="/etc/bsdinstall-desktop"
 
 	if [ ! -f ${receipt} ]; then
 		if ! firstboot_interactive; then
@@ -146,10 +156,12 @@ firstboot_start()
 		echo -e "\r${red}MidnightBSD FirstBoot Configuration${lsuffix}"
 			echo "This utility requires an active Internet connection."
 
-			echo -e "\r${yellow}Set your preferred package mirror? (us,uk,jp)${lsuffix}"
-			fb_read mportmirror || return 0
-			run_step "Updating the package mirror" \
-			    /usr/sbin/mport config set mirror_region "${mportmirror}"
+			if ! installer_receipt "${mirror_receipt}"; then
+				echo -e "\r${yellow}Set your preferred package mirror? (us,uk,jp)${lsuffix}"
+				fb_read mportmirror || return 0
+				run_step "Updating the package mirror" \
+				    /usr/sbin/mport config set mirror_region "${mportmirror}"
+			fi
 
 		# age verifcation is required in some locales, so we ask for it here to ensure the best experience for users in those areas.
 		echo "Jurisdictions with required age verification include California, Colorado, Illinois, and Brazil. Parental controls will be enabled for all users and can be configured with the agectl utility."
@@ -198,8 +210,12 @@ firstboot_start()
 				fi
 			fi
 
-			echo -e "\r${yellow}Do you wish to enable a graphical environment? (yes or no)${lsuffix}"
-			fb_read installgui || return 0
+			if installer_receipt "${desktop_receipt}"; then
+				desktop_done=yes
+			else
+				echo -e "\r${yellow}Do you wish to enable a graphical environment? (yes or no)${lsuffix}"
+				fb_read installgui || return 0
+			fi
 
 			if [ "${installgui}" = "yes" ]; then
 				echo "Available desktops:"
@@ -284,7 +300,11 @@ firstboot_start()
 				else
 					warn_msg "Graphical desktop installation failed; continuing with the rest of firstboot."
 				fi
+			fi
 
+			# GPU setup needs the running system, even when bsdinstall
+			# already configured the desktop and graphical login policy.
+			if [ "${desktop_done}" = "yes" ] || [ "${installgui}" = "yes" ]; then
 				echo "The following options will help you install GPU drivers. You may need to perform further x.org configuration to make them work properly"
 
 				if [ -f /usr/local/bin/xconfig ]; then
@@ -342,7 +362,13 @@ firstboot_start()
 		else
 			echo "To run this utility again, rm ${receipt} and restart."
 		fi
-			run_step "Creating the firstboot receipt" touch "${receipt}"
+			run_step "Creating the firstboot receipt" touch "${receipt}" || return 1
+			# Preserve the existing full rerun when fbreceipt is removed.
+			for marker in "${mirror_receipt}" "${desktop_receipt}"; do
+				if installer_receipt "${marker}"; then
+					run_step "Removing ${marker}" /bin/rm "${marker}"
+				fi
+			done
 		fi
 	}
 

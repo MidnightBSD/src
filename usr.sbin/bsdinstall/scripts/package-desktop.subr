@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: BSD-2-Clause
+
+# Only fixed session commands may be written into xinitrc.d. Keep these
+# choices in sync with /etc/rc.d/firstboot for systems configured later.
+configure_desktop()
+{
+	local desktop packages session manager login answer pkg key label available
+	local desktops="midnight|MidnightBSD Workspace|midnight-wm|midnight-wm
+xfce|Xfce|startxfce4|xfce
+cinnamon|Cinnamon|cinnamon-session-cinnamon|cinnamon
+mate|MATE|mate-session|mate-base
+gnome|GNOME (GDM)|gnome-session|gnome
+kde|KDE Plasma|startplasma-x11|kde
+windowmaker|Window Maker and GNUstep|wmaker|windowmaker gnustep"
+	local prefix="$BSDINSTALL_CHROOT/usr/local"
+
+	# A release mirror may contain only a subset of these desktops.
+	set --
+	while IFS='|' read -r key label session packages; do
+		available=yes
+		for pkg in $packages; do
+			awk -F "$TAB" -v name="$pkg" '$1 == name {found=1; exit}
+			    END {exit !found}' "$CATALOG" || is_installed "$pkg" ||
+			    available=no
+		done
+		[ "$available" = yes ] || continue
+		set -- "$@" "$key" "$label"
+	done <<EOF
+$desktops
+EOF
+	if [ "$#" -eq 0 ]; then
+		message "No desktop sessions are available. Finish setup at first boot."
+		return 1
+	fi
+	desktop=$(menu "Desktop Configuration" \
+	    "Choose a default session. Additional desktops may require a download. Cancel to defer setup." \
+	    "$@") || return 0
+	while IFS='|' read -r key label session packages; do
+		[ "$desktop" = "$key" ] && break
+	done <<EOF
+$desktops
+EOF
+	[ -n "$session" ] && [ "$desktop" = "$key" ] || return 1
+	manager=mlogind
+	[ "$desktop" != gnome ] || manager=gdm
+
+	$DIALOG --backtitle "MidnightBSD Installer" --title "Graphical Login" \
+	    --yesno "Start $manager automatically for graphical login at boot?" 0 0
+	answer=$?
+	case "$answer" in
+	0) login=YES ;;
+	1) login=NO ;;
+	*) return 0 ;;
+	esac
+
+	for pkg in $packages; do
+		install_package "$pkg" || return 1
+	done
+	if [ ! -x "$prefix/bin/$session" ] || [ ! -x "$prefix/etc/rc.d/dbus" ] ||
+	    { [ "$login" = YES ] && [ ! -x "$prefix/etc/rc.d/$manager" ]; }; then
+		message "The session or a required service is missing. Choose another desktop or finish setup at first boot."
+		return 1
+	fi
+
+	# config merges rc.conf fragments and installs the session before
+	# writing the receipt. Never load graphics modules in the installer.
+	if ! printf 'DEFAULT_SESSION="%s"\n' "$session" > "$workdir/session" ||
+	    ! printf 'dbus_enable="YES"\n%s_enable="%s"\n' "$manager" "$login" > "$workdir/services" ||
+	    ! mv "$workdir/session" "$BSDINSTALL_TMPETC/.bsdinstall-desktop" ||
+	    ! mv "$workdir/services" "$BSDINSTALL_TMPETC/rc.conf.desktop"; then
+		rm -f "$BSDINSTALL_TMPETC/.bsdinstall-desktop" "$BSDINSTALL_TMPETC/rc.conf.desktop"
+		message "Could not save desktop settings. Finish setup at first boot."
+		return 1
+	fi
+}

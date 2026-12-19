@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 #
-# Install packages from a blessed mport repository on installation media.
+# Install packages from installation media or an mport mirror.
 #
 
 : ${BSDINSTALL_CHROOT:=/mnt}
@@ -15,15 +15,37 @@ INSTALLER_LIST=${MEDIA_DIR}/installer.tsv
 CATALOG=${MEDIA_DIR}/catalog.tsv
 TAB=$(printf '\t')
 
-[ -r "$INDEX" ] && [ -r "$INSTALLER_LIST" ] && [ -r "$CATALOG" ] || exit 0
+. "$(dirname "$0")/package-network.subr" || exit 1
+. "$(dirname "$0")/package-desktop.subr" || exit 1
 
 workdir=$(mktemp -d -t bsdinstall-packages.XXXXXX) || exit 1
-trap 'rm -rf "$workdir"' EXIT HUP INT TERM
+trap 'rm -rf "$workdir"' EXIT
+trap 'exit 1' HUP INT TERM
+
+target_mport()
+{
+	# Suppress service starts and stops against the live installer kernel.
+	MPORT_GUI=1 /usr/sbin/mport -c "$BSDINSTALL_CHROOT" "$@"
+}
+
+menu()
+{
+	local title="$1" prompt="$2"
+	shift 2
+	$DIALOG --backtitle "MidnightBSD Installer" --title "$title" \
+	    --menu "$prompt" 0 0 0 "$@" 2>&1 1>&3
+}
+
+message()
+{
+	$DIALOG --backtitle "MidnightBSD Installer" --title "Packages" \
+	    --msgbox "$1" 0 0
+}
 
 valid_package()
 {
 	case "$1" in
-	""|*[!A-Za-z0-9_.,+~:-]*) return 1 ;;
+	""|-*|*[!A-Za-z0-9_.,+~:-]*) return 1 ;;
 	*) return 0 ;;
 	esac
 }
@@ -35,6 +57,15 @@ valid_bundle()
 	*.mport) return 0 ;;
 	*) return 1 ;;
 	esac
+}
+
+valid_source()
+{
+	if [ "$source" = Network ]; then
+		[ "$1" = Network ]
+	else
+		valid_bundle "$1"
+	fi
 }
 
 copy_index()
@@ -54,27 +85,73 @@ prepare_resolver()
 	elif [ -s /etc/resolv.conf ]; then
 		resolver=/etc/resolv.conf
 	fi
-	[ -n "$resolver" ] || return 1
+	[ -n "$resolver" ] || {
+		echo "No resolver configuration is available." >&2
+		return 1
+	}
 	cp "$resolver" "$BSDINSTALL_CHROOT/etc/resolv.conf"
 }
 
 is_installed()
 {
-	/usr/sbin/mport -c "$BSDINSTALL_CHROOT" info -e "$1" >/dev/null 2>&1
+	target_mport -U info -e "$1" >/dev/null 2>&1
+}
+
+choose_mirror()
+{
+	local region
+	region=$(menu "Package Mirror" "Preferred region for package downloads:" \
+	    us "United States" uk "United Kingdom" jp "Japan") || return 0
+	case "$region" in
+	us|uk|jp) ;;
+	*) return 1 ;;
+	esac
+	if ! target_mport config set mirror_region "$region" ||
+	    ! touch "$BSDINSTALL_TMPETC/.bsdinstall-mirror"; then
+		message "Could not save the preferred package mirror."
+		return 1
+	fi
+}
+
+prepare_network()
+{
+	local action
+	while :; do
+		$DIALOG --backtitle "MidnightBSD Installer" --title "Packages" \
+		    --infobox "Downloading the package index..." 0 0
+		if { prepare_resolver && network_catalog; } > "$workdir/output" 2>&1; then
+			return 0
+		fi
+		[ ! -s "$workdir/output" ] || $DIALOG --title "Package Index" \
+		    --textbox "$workdir/output" 0 0
+		action=$(menu "Package Download Failed" \
+		    "Check network access, DNS and the system clock." \
+		    Retry "Try downloading again" Network "Configure network" \
+		    Skip "Continue without packages") || return 1
+		case "$action" in
+		Retry) ;;
+		Network) bsdinstall netconfig ;;
+		*) return 1 ;;
+		esac
+	done
 }
 
 install_package()
 {
-	pkg=$1
-	bundle=$2
+	local pkg="$1" bundle output
 	valid_package "$pkg" || return 1
-	valid_bundle "$bundle" || return 1
+	is_installed "$pkg" && return 0
+	bundle=$(awk -F "$TAB" -v name="$pkg" '$1 == name { print $4; exit }' "$CATALOG")
+	if ! valid_source "$bundle"; then
+		message "The package $pkg is unavailable in this catalog."
+		return 1
+	fi
 
-	if [ ! -f "$MEDIA_DIR/$bundle" ]; then
+	if [ "$source" = Network ] || [ ! -f "$MEDIA_DIR/$bundle" ]; then
 		prepare_resolver || {
 			$DIALOG --backtitle "MidnightBSD Installer" \
 			    --title "Network Required" --msgbox \
-			    "The package $pkg is not on the DVD and no resolver configuration is available." 0 0
+			    "Downloading $pkg requires a working DNS configuration." 0 0
 			return 1
 		}
 	fi
@@ -82,8 +159,8 @@ install_package()
 	output=${workdir}/mport-output
 	$DIALOG --backtitle "MidnightBSD Installer" --title "Packages" \
 	    --infobox "Installing $pkg and its dependencies..." 0 0
-	if /usr/sbin/mport -U -c "$BSDINSTALL_CHROOT" install -y "$pkg" \
-	    > "$output" 2>&1; then
+	if target_mport -U install -y "$pkg" \
+	    > "$output" 2>&1 && is_installed "$pkg"; then
 		return 0
 	fi
 
@@ -109,30 +186,25 @@ curated_packages()
 	done < "$INSTALLER_LIST"
 	[ "$#" -gt 0 ] || return 0
 
-	exec 3>&1
 	choices=$($DIALOG --backtitle "MidnightBSD Installer" --title "Package Selection" \
 	    --separate-output --checklist \
 	    "Select packages to install. Required dependencies are installed automatically." \
 	    0 0 0 "$@" 2>&1 1>&3)
 	result=$?
-	exec 3>&-
 	[ "$result" -eq 0 ] && [ -n "$choices" ] || return 0
 	printf '%s\n' "$choices" > "$selection"
 
-	while IFS= read -r pkg; do
-		bundle=$(awk -F "$TAB" -v name="$pkg" '$1 == name { print $4; exit }' "$CATALOG")
-		install_package "$pkg" "$bundle"
-	done < "$selection"
+	while IFS= read -r pkg <&4; do
+		install_selected "$pkg"
+	done 4< "$selection"
 }
 
 search_packages()
 {
-	exec 3>&1
 	term=$($DIALOG --backtitle "MidnightBSD Installer" --title "Search Packages" \
 	    --inputbox "Enter text from a package name or description:" 0 0 \
 	    2>&1 1>&3)
 	result=$?
-	exec 3>&-
 	[ "$result" -eq 0 ] && [ -n "$term" ] || return 0
 
 	results=${workdir}/search-results
@@ -156,46 +228,73 @@ search_packages()
 	while IFS="$TAB" read -r pkg version description bundle; do
 		count=$((count + 1))
 		[ "$count" -le 100 ] || break
-		valid_package "$pkg" && valid_bundle "$bundle" || continue
+		valid_package "$pkg" && valid_source "$bundle" || continue
 		location=Network
-		[ -f "$MEDIA_DIR/$bundle" ] && location=DVD
+		[ "$source" = DVD ] && [ -f "$MEDIA_DIR/$bundle" ] && location=DVD
 		set -- "$@" "$pkg" "$version - $description [$location]"
 	done < "$results"
 	[ "$#" -gt 0 ] || return 0
 
-	exec 3>&1
 	choice=$($DIALOG --backtitle "MidnightBSD Installer" --title "Search Results" \
 	    --menu "Select a package to install. Refine the search if results were truncated." \
 	    0 0 0 "$@" 2>&1 1>&3)
 	result=$?
-	exec 3>&-
 	[ "$result" -eq 0 ] || return 0
-	bundle=$(awk -F "$TAB" -v name="$choice" '$1 == name { print $4; exit }' "$results")
-	install_package "$choice" "$bundle"
+	install_selected "$choice"
 }
 
-copy_index || {
-	$DIALOG --backtitle "MidnightBSD Installer" --title "Packages" \
-	    --msgbox "Could not install the mport repository index in the new system." 0 0
-	exit 1
+install_selected()
+{
+	install_package "$1" || return 1
+	if [ "$1" = midnightbsd-desktop ] &&
+	    [ ! -f "$BSDINSTALL_TMPETC/.bsdinstall-desktop" ]; then
+		configure_desktop
+	fi
 }
+
+exec 3>&1
+if [ -r "$INDEX" ] && [ -r "$INSTALLER_LIST" ] && [ -r "$CATALOG" ]; then
+	source=DVD
+	prompt="Install applications from the DVD or download additional packages."
+	copy_index || {
+		message "Could not install the mport repository index in the new system."
+		exit 1
+	}
+else
+	source=Network
+	prompt="Download applications from the MidnightBSD repository."
+	$DIALOG --backtitle "MidnightBSD Installer" --title "Packages" \
+	    --defaultno --yesno "Download and install optional applications over the network?" 0 0 ||
+	    exit 0
+	CATALOG=$workdir/catalog.tsv
+	INSTALLER_LIST=$workdir/installer.tsv
+fi
+
+[ -f "$BSDINSTALL_TMPETC/.bsdinstall-mirror" ] || choose_mirror
+if [ "$source" = Network ]; then
+	prepare_network || exit 0
+	if ! grep -q "^midnightbsd-desktop$TAB" "$CATALOG"; then
+		message "This repository does not currently offer midnightbsd-desktop. Other packages are still available."
+	fi
+fi
 
 while :; do
-	exec 3>&1
-	action=$($DIALOG --backtitle "MidnightBSD Installer" --title "Packages" \
-	    --cancel-label "Done" --menu \
-	    "Install applications from the DVD or search the full MidnightBSD package catalog." \
-	    0 0 0 \
-	    "Curated" "Select packages included on the DVD" \
-	    "Search" "Search DVD and network packages" \
-	    "Done" "Return to the installer" 2>&1 1>&3)
-	result=$?
-	exec 3>&-
-	[ "$result" -eq 0 ] || break
+	set --
+	if [ -s "$INSTALLER_LIST" ]; then
+		set -- Curated "Select recommended applications"
+	fi
+	set -- "$@" Search "Search the full package catalog"
+	if is_installed midnightbsd-desktop; then
+		set -- "$@" Desktop "Configure desktop and graphical login"
+	fi
+	action=$(menu "Packages" "$prompt" "$@" \
+	    Mirror "Change package mirror" Done "Return to the installer") || break
 	case "$action" in
 	Curated) curated_packages ;;
 	Search) search_packages ;;
-	Done) break ;;
+	Desktop) configure_desktop ;;
+	Mirror) choose_mirror ;;
+	*) break ;;
 	esac
 done
 
