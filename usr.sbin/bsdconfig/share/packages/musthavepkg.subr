@@ -35,56 +35,11 @@ f_include $BSDCFG_SHARE/mustberoot.subr
 
 ############################################################ FUNCTIONS
 
-# f_musthavepkg_init
-#
-# Validate pkg(8) is installed and set $PKG_ABI global if not already set.
-# Returns success unless pkg(8) is not installed and user refuses to install
-# it (upon prompt when running interactively).
-#
 f_musthavepkg_init()
 {
-	local funcname=f_musthavepkg_init
-	local pkg_abi_awk=' # BEGIN-AWK
-		$1 ~ /^ABI/ && $0 = $NF, sub(/^"/, "") && sub(/".*/, "") {
-			print; found = 1; exit
-		} END { exit ! found }
-	' # END-AWK
-
-	if [ "$PKG_ABI" ]; then # Already set
-		f_dprintf "PKG_ABI=[%s]" "$PKG_ABI"
-		export PKG_ABI
-		f_quietly pkg -N -vv # return status (pkg(8) functional?)
-		return $?
-	fi
-
-	# Attempt to get PKG_ABI without prematurely bootstrapping pkg(8)
-	if f_eval_catch -k PKG_ABI $funcname pkg \
-		"pkg -N -vv | awk '%s'" "$pkg_abi_awk"
-	then
-		f_dprintf "PKG_ABI=[%s]" "$PKG_ABI"
-		export PKG_ABI
-		return $SUCCESS
-	fi
-
-	# pkg(8) not yet bootstrapped; ask for permission unless nonInteractive
-	f_dialog_yesno "$msg_pkg_not_yet_installed_install_now" ||
-		f_die 1 "$msg_must_have_pkg_to_execute" "$pgm"
-
-	f_mustberoot_init # Have to be root to install pkg(8)
-
-	# Bootstrap pkg(8)
-	f_dialog_info "$msg_bootstrapping_pkg"
-	f_eval_catch -k PKG_ABI $funcname pkg \
-		"ASSUME_ALWAYS_YES=1 pkg -vv | awk '%s'" "$pkg_abi_awk" ||
-		f_die 1 "$msg_must_have_pkg_to_execute" "$pgm"
-
-	f_dprintf "PKG_ABI=[%s]" "$PKG_ABI"
-	export PKG_ABI
-	return $SUCCESS
+	command -v mport >/dev/null && return $SUCCESS
+	f_show_err "Package management requires mport(1)."
+	return $FAILURE
 }
-
-############################################################ MAIN
-
-f_dprintf "%s: Successfully loaded." packages/musthavepkg.subr
 
 fi # ! $_PACKAGES_MUSTHAVEPKG_SUBR
