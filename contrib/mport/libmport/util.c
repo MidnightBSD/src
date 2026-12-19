@@ -420,6 +420,12 @@ cleanup:
 	return (ret);
 }
 
+void
+mport_system_link_digest(/*@notnull@*/ const char *target, /*@out@*/ char *hex)
+{
+	(void)SHA256_Data((const unsigned char *)target, strlen(target), hex);
+}
+
 int
 mport_copy_fd(int from_fd, int to_fd)
 {

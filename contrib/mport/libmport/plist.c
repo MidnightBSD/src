@@ -73,6 +73,7 @@ static const struct command_map command_map_table[] = {
 	{ "mtree", ASSET_MTREE },
 	{ "option", ASSET_OPTION },
 	{ "sample", ASSET_SAMPLE },
+	{ "config", ASSET_CONFIG },
 	{ "shell", ASSET_SHELL },
 	{ "ldconfig-linux", ASSET_LDCONFIG_LINUX },
 	{ "ldconfig", ASSET_LDCONFIG },
@@ -201,6 +202,12 @@ mport_parse_plistfile(FILE *fp, mportAssetList *list)
 					ret = MPORT_ERR_FATAL;
 					goto cleanup;
 				}
+			} else if (entry->type == ASSET_CONFIG && cmnd[6] == '(') {
+				if (parse_file_owner_mode(entry, &cmnd[6]) != MPORT_OK) {
+					free(entry);
+					ret = MPORT_ERR_FATAL;
+					goto cleanup;
+				}
 			}
 
 			/* Skip leading whitespace for directive data */
@@ -303,6 +310,8 @@ parse_command(const char *s)
 		return ASSET_DIR_OWNER_MODE;
 	if (strncmp(s, "sample(", 7) == 0)
 		return ASSET_SAMPLE_OWNER_MODE;
+	if (strncmp(s, "config(", 7) == 0)
+		return ASSET_CONFIG;
 
 	for (size_t i = 0; i < sizeof(command_map_table) / sizeof(command_map_table[0]); i++) {
 		if (STRING_EQ(s, command_map_table[i].name))

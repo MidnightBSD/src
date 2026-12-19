@@ -502,14 +502,14 @@ setup_gperf_registry()
 		"INSERT INTO assets (pkg, type, data, checksum, owner, grp, mode) VALUES ('gperf', 24, '/usr/local/share/licenses/gperf-3.1', NULL, NULL, NULL, NULL);"
 }
 
-atf_test_case install_records_package_type
-install_records_package_type_head()
+atf_test_case install_refuses_system_package
+install_refuses_system_package_head()
 {
-	atf_set "descr" "mport.install registers the package type recorded by mport.create -T"
+	atf_set "descr" "mport.install requires the signed updater for system packages"
 	atf_set "require.user" "root"
 	atf_set "require.progs" "sqlite3"
 }
-install_records_package_type_body()
+install_refuses_system_package_body()
 {
 	setup_fake_tree
 	mkdir -p croot/tmp croot/var/db/mport croot/usr/local
@@ -518,11 +518,11 @@ install_records_package_type_body()
 		-s "${PWD}/root" -p "${PWD}/plist" -P /usr/local -O misc/testpkg -t misc \
 		-c "test package" -T system
 
-	atf_check -s exit:0 -o ignore -e empty \
+	atf_check -s not-exit:0 -o ignore -e match:"system package" \
 		"${MPORT_INSTALL}" -O -c "${PWD}/croot" /tmp/testpkg-1.0.mport
-	atf_check -s exit:0 -o inline:"1\n" -e empty \
+	atf_check -s exit:0 -o inline:"0\n" -e empty \
 		sqlite3 croot/var/db/mport/master.db \
-		"SELECT type FROM packages WHERE pkg='testpkg';"
+		"SELECT COUNT(*) FROM packages WHERE pkg='testpkg';"
 }
 
 atf_test_case list_filters_by_type
@@ -888,7 +888,7 @@ atf_init_test_cases()
 	atf_add_test_case delete_accepts_registry_row_without_lang
 	atf_add_test_case install_accepts_package_without_lang
 	atf_add_test_case install_sample_preserves_attributes
-	atf_add_test_case install_records_package_type
+	atf_add_test_case install_refuses_system_package
 	atf_add_test_case list_filters_by_type
 	atf_add_test_case merge_combines_packages
 	atf_add_test_case merge_preserves_package_type

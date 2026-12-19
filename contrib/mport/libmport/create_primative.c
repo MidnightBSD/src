@@ -111,6 +111,9 @@ mport_create_primative(mportInstance *mport, mportAssetList *assetlist, mportPac
 
 	if ((error_code = insert_assetlist(db, assetlist, pack, extra)) != MPORT_OK)
 		goto DBFAIL;
+	error_code = mport_bundle_set_format(db);
+	if (error_code != MPORT_OK)
+		goto DBFAIL;
 	warn_ldconfig_mismatch(mport, assetlist, pack);
 
 	if ((error_code = insert_meta(mport, db, pack, extra)) != MPORT_OK)
@@ -182,7 +185,8 @@ static bool
 is_file_asset(mportAssetListEntryType type)
 {
 	return (type == ASSET_FILE || type == ASSET_SAMPLE || type == ASSET_SHELL ||
-	    type == ASSET_FILE_OWNER_MODE || type == ASSET_SAMPLE_OWNER_MODE || type == ASSET_INFO);
+	    type == ASSET_FILE_OWNER_MODE || type == ASSET_SAMPLE_OWNER_MODE ||
+	    type == ASSET_INFO || type == ASSET_CONFIG);
 }
 
 static int
@@ -368,9 +372,12 @@ insert_assetlist(
 			goto done;
 		}
 
-		if (e->type == ASSET_FILE || e->type == ASSET_SAMPLE || e->type == ASSET_SHELL ||
-		    e->type == ASSET_FILE_OWNER_MODE || e->type == ASSET_SAMPLE_OWNER_MODE ||
-		    e->type == ASSET_INFO) {
+		if (is_file_asset(e->type)) {
+			if (e->data == NULL) {
+				error_code =
+				    SET_ERROR(MPORT_ERR_FATAL, "File asset is missing a path");
+				goto done;
+			}
 			/* Don't prepend cwd onto absolute file paths (this is useful for update) */
 			if (e->data[0] == '/') {
 				if (checked_snprintf(file, FILENAME_MAX, "%s%s", extra->sourcedir,
@@ -407,6 +414,13 @@ insert_assetlist(
 				goto done;
 			}
 
+			if (e->type == ASSET_CONFIG &&
+			    (pack->type != MPORT_TYPE_SYSTEM || !S_ISREG(st.st_mode) ||
+				st.st_nlink != 1 || st.st_size > MPORT_CONFIG_MAX)) {
+				error_code = SET_ERRORX(
+				    MPORT_ERR_FATAL, "Invalid system configuration file %s", file);
+				goto done;
+			}
 			if (S_ISREG(st.st_mode)) {
 				if (SHA256_File(file, hash) == NULL) {
 					error_code =
@@ -1039,9 +1053,7 @@ archive_assetlistfiles(mportBundleWrite *bundle, mportPackageMeta *pack, mportCr
 		if (e->type == ASSET_CWD)
 			cwd = e->data == NULL ? pack->prefix : e->data;
 
-		if (e->type != ASSET_FILE && e->type != ASSET_SAMPLE &&
-		    e->type != ASSET_SAMPLE_OWNER_MODE && e->type != ASSET_SHELL &&
-		    e->type != ASSET_FILE_OWNER_MODE && e->type != ASSET_INFO) {
+		if (!is_file_asset(e->type)) {
 			continue;
 		}
 

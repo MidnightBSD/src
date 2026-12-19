@@ -48,7 +48,7 @@ mport_autoremove(mportInstance *mport)
 
 	packs_start = packs;
 	while (*packs != NULL) {
-		if ((*packs)->automatic == MPORT_EXPLICIT) {
+		if ((*packs)->type == MPORT_TYPE_SYSTEM || (*packs)->automatic == MPORT_EXPLICIT) {
 			packs++;
 			continue;
 		}
@@ -68,7 +68,8 @@ mport_autoremove(mportInstance *mport)
 		depends_start = depends;
 		bool found = false;
 		while (*depends != NULL) {
-			if ((*depends)->automatic == MPORT_EXPLICIT) {
+			if ((*depends)->type == MPORT_TYPE_SYSTEM ||
+			    (*depends)->automatic == MPORT_EXPLICIT) {
 				found = true;
 				break;
 			}

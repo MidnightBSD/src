@@ -42,7 +42,7 @@ static int check_conflicts(mportInstance *mport, mportPackageMeta *);
 static int check_depends(mportInstance *mport, mportPackageMeta *);
 static int check_if_older_installed(mportInstance *, mportPackageMeta *);
 static int check_if_older_os(mportInstance *, mportPackageMeta *);
-static int check_file_conflicts(mportInstance *, mportPackageMeta *);
+static int check_file_conflicts(mportInstance *, mportPackageMeta *, bool);
 static int asset_owned_by_pkg(mportInstance *, mportPackageMeta *, const char *);
 static int check_bundle_os(mportInstance *, mportPackageMeta *);
 
@@ -83,9 +83,40 @@ mport_check_preconditions(mportInstance *mport, mportPackageMeta *pack, long fla
 		RETURN_CURRENT_ERROR;
 	if (flags & MPORT_PRECHECK_BUNDLE_OS && check_bundle_os(mport, pack) != MPORT_OK)
 		RETURN_CURRENT_ERROR;
-	if (flags & MPORT_PRECHECK_FILE_CONFLICTS && check_file_conflicts(mport, pack) != MPORT_OK)
+	if (pack->type == MPORT_TYPE_APP && (flags & MPORT_PRECHECK_PROTECTED_FILES)) {
+		int systems;
+		if (mport_db_count(mport->db, &systems,
+			"SELECT COUNT(*) FROM packages WHERE type=%d",
+			MPORT_TYPE_SYSTEM) != MPORT_OK)
+			RETURN_CURRENT_ERROR;
+		if (systems != 0 && check_file_conflicts(mport, pack, true) != MPORT_OK)
+			RETURN_CURRENT_ERROR;
+	}
+	if (flags & MPORT_PRECHECK_FILE_CONFLICTS &&
+	    check_file_conflicts(mport, pack, false) != MPORT_OK)
 		RETURN_CURRENT_ERROR;
 
+	return MPORT_OK;
+}
+
+int
+mport_check_mutation_type(/*@notnull@*/ mportInstance *mport,
+    /*@notnull@*/ const mportPackageMeta *pack)
+{
+	int count;
+
+	if (pack->type != MPORT_TYPE_APP && pack->type != MPORT_TYPE_SYSTEM)
+		RETURN_ERROR(MPORT_ERR_FATAL, "Invalid package type");
+	if (pack->type == MPORT_TYPE_SYSTEM && !mport->systemTransaction)
+		RETURN_ERRORX(
+		    MPORT_ERR_FATAL, "%s is a system package; use system-upgrade", pack->name);
+	if (mport_db_count(mport->db, &count,
+		"SELECT COUNT(*) FROM packages WHERE pkg=%Q AND type!=%d", pack->name,
+		pack->type) != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+	if (count != 0)
+		RETURN_ERRORX(
+		    MPORT_ERR_FATAL, "Cannot replace %s with a different package type", pack->name);
 	return MPORT_OK;
 }
 
@@ -545,7 +576,7 @@ asset_owned_by_pkg(mportInstance *mport, mportPackageMeta *pack, const char *pat
 }
 
 static int
-check_file_conflicts(mportInstance *mport, mportPackageMeta *pack)
+check_file_conflicts(mportInstance *mport, mportPackageMeta *pack, bool system_only)
 {
 	sqlite3_stmt *stmt, *lookup;
 	int ret;
@@ -566,8 +597,10 @@ check_file_conflicts(mportInstance *mport, mportPackageMeta *pack)
 		RETURN_CURRENT_ERROR;
 	}
 
-	if (mport_db_prepare(
-		mport->db, &lookup, "SELECT pkg FROM assets WHERE data=? AND pkg!=?") != MPORT_OK) {
+	if (mport_db_prepare(mport->db, &lookup,
+		"SELECT a.pkg FROM assets a LEFT JOIN packages p ON p.pkg=a.pkg WHERE a.data=? "
+		"AND a.pkg!=? AND (%d=0 OR p.type=%d)",
+		system_only, MPORT_TYPE_SYSTEM) != MPORT_OK) {
 		sqlite3_finalize(stmt);
 		sqlite3_finalize(lookup);
 		RETURN_CURRENT_ERROR;
@@ -604,6 +637,7 @@ check_file_conflicts(mportInstance *mport, mportPackageMeta *pack)
 		case ASSET_SAMPLE:
 		case ASSET_INFO:
 		case ASSET_SAMPLE_OWNER_MODE:
+		case ASSET_CONFIG:
 			break;
 		default:
 			continue;
@@ -622,17 +656,21 @@ check_file_conflicts(mportInstance *mport, mportPackageMeta *pack)
 			*sp = '\0';
 		}
 
-		if (datastr[0] == '/')
+		if (type == ASSET_CONFIG || system_only) {
+			if (mport_config_path(cwd, datastr, masterpath, sizeof(masterpath)) !=
+			    MPORT_OK) {
+				sqlite3_finalize(lookup);
+				sqlite3_finalize(stmt);
+				RETURN_CURRENT_ERROR;
+			}
+		} else if (datastr[0] == '/')
 			strlcpy(masterpath, datastr, sizeof(masterpath));
 		else
 			snprintf(masterpath, sizeof(masterpath), "%s/%s", cwd, datastr);
 
 		snprintf(fullpath, sizeof(fullpath), "%s%s", mport->root, masterpath);
 
-		if (lstat(fullpath, &st) != 0)
-			continue;
-
-		if (S_ISDIR(st.st_mode))
+		if (!system_only && (lstat(fullpath, &st) != 0 || S_ISDIR(st.st_mode)))
 			continue;
 
 		sqlite3_reset(lookup);
@@ -649,12 +687,18 @@ check_file_conflicts(mportInstance *mport, mportPackageMeta *pack)
 		int lret = sqlite3_step(lookup);
 		if (lret == SQLITE_ROW) {
 			const char *owner = sqlite3_column_text(lookup, 0);
-			SET_ERRORX(MPORT_ERR_FATAL, "%s is owned by %s; use -f to overwrite.",
-			    fullpath, owner);
+			if (system_only)
+				SET_ERRORX(MPORT_ERR_FATAL, "%s is owned by system package %s",
+				    fullpath, owner);
+			else
+				SET_ERRORX(MPORT_ERR_FATAL,
+				    "%s is owned by %s; use -f to overwrite.", fullpath, owner);
 			sqlite3_finalize(lookup);
 			sqlite3_finalize(stmt);
 			RETURN_CURRENT_ERROR;
 		} else if (lret == SQLITE_DONE) {
+			if (system_only || type == ASSET_CONFIG)
+				continue;
 			int owned = asset_owned_by_pkg(mport, pack, masterpath);
 
 			if (owned < 0) {

@@ -53,6 +53,26 @@ mport_bundle_read_update_pkg(mportInstance *mport, mportBundleRead *bundle, mpor
 	char *prev_version = NULL;
 	int fd;
 
+	if (mport->systemTransaction) {
+		mportPackageMeta **old = NULL;
+		int result = mport_pkgmeta_search_master(mport, &old, "pkg=%Q", pkg->name);
+		if (result != MPORT_OK)
+			RETURN_CURRENT_ERROR;
+		if (old == NULL || old[0] == NULL) {
+			mport_pkgmeta_vec_free(old);
+			RETURN_ERRORX(MPORT_ERR_FATAL, "System package is no longer installed: %s",
+			    pkg->name);
+		}
+		old[0]->action = MPORT_ACTION_UPDATE;
+		pkg->action = MPORT_ACTION_UPDATE;
+		pkg->automatic = old[0]->automatic;
+		result = mport_delete_primative(mport, old[0], 1);
+		if (result == MPORT_OK)
+			result = mport_bundle_read_install_pkg(mport, bundle, pkg, old[0]->version);
+		mport_pkgmeta_vec_free(old);
+		return result;
+	}
+
 	mport_pkgmeta_logevent(mport, pkg, "Begining update");
 
 	/* the installed version, for the new package's upgrade messages */

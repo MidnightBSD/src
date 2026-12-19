@@ -99,6 +99,7 @@ typedef struct {
 	mport_select_cb select_cb;
 	struct _mportTriggerState *triggers; /* directories touched and cleanups queued this run */
 	bool readOnly; /* registry opened read-only: queries work, changes are refused */
+	bool systemTransaction; /* verified system update in an isolated target */
 } mportInstance;
 
 /*@null@*/ mportInstance *mport_instance_new(void);
@@ -174,7 +175,8 @@ enum _AssetListEntryType {
 	ASSET_DESKTOP_FILE_UTILS,
 	ASSET_INFO,
 	ASSET_TOUCH,
-	ASSET_AUTODIR
+	ASSET_AUTODIR,
+	ASSET_CONFIG
 };
 
 typedef enum _AssetListEntryType mportAssetListEntryType;
@@ -314,6 +316,7 @@ typedef struct {
 int mport_index_load(mportInstance *);
 int mport_index_get(mportInstance *);
 int mport_index_check(mportInstance *, mportPackageMeta *);
+int mport_index_print_catalog(/*@notnull@*/ mportInstance *, /*@notnull@*/ FILE *);
 int mport_index_list(mportInstance *, mportIndexEntry ***);
 int mport_index_lookup_pkgname(mportInstance *, const char *, mportIndexEntry ***);
 int mport_index_get_default_version(/*@notnull@*/ mportInstance *,
@@ -329,6 +332,7 @@ void mport_index_entry_free(mportIndexEntry *);
 
 int mport_index_print_mirror_list(mportInstance *);
 int mport_index_mirror_list(mportInstance *, mportMirrorEntry ***);
+int mport_index_select_fastest_mirror(/*@in@*/ /*@null@*/ mportInstance *);
 void mport_index_mirror_entry_free_vec(mportMirrorEntry **e);
 void mport_index_mirror_entry_free(mportMirrorEntry *);
 

@@ -268,6 +268,37 @@ setup_gperf_chroot()
 		"INSERT INTO assets (pkg, type, data, checksum, owner, grp, mode) VALUES ('gperf', 24, '/usr/local/share/licenses/gperf-3.1', NULL, NULL, NULL, NULL);"
 }
 
+atf_test_case catalog
+catalog_head()
+{
+	atf_set "descr" "catalog handles legacy indexes and version-specific categories"
+	atf_set "require.user" "root"
+	atf_set "require.progs" "sqlite3"
+}
+catalog_body()
+{
+	setup_gperf_chroot
+	db=root/var/db/mport/index.db
+	atf_check sqlite3 "$db" "
+		CREATE TABLE packages (pkg TEXT, version TEXT, comment TEXT, type INT);
+		INSERT INTO packages VALUES ('base','1','Hidden',1),
+		    ('demo','1','one'||char(9)||'two'||char(10)||'three',0),
+		    ('demo','2','',0);"
+	printf 'demo\t1\tone two three\t-\ndemo\t2\tdemo\t-\n' >expected
+	atf_check -o file:expected "$MPORT_BIN" -U -c "$PWD/root" catalog
+
+	atf_check sqlite3 "$db" "
+		CREATE TABLE package_categories (pkg TEXT, version TEXT, category TEXT,
+		    PRIMARY KEY(pkg,version,category));
+		INSERT INTO package_categories VALUES ('demo','2','www'), ('demo','2','devel');"
+	printf 'demo\t1\tone two three\t-\ndemo\t2\tdemo\tdevel\ndemo\t2\tdemo\twww\n' >expected
+	atf_check -o file:expected "$MPORT_BIN" -U -c "$PWD/root" catalog
+
+	atf_check sqlite3 "$db" "UPDATE package_categories SET category=char(10) WHERE category='www';"
+	atf_check -s not-exit:0 -o ignore -e match:'Invalid catalog identifier' \
+	    "$MPORT_BIN" -U -c "$PWD/root" catalog
+}
+
 atf_init_test_cases()
 {
 	srcdir=$(atf_get_srcdir)
@@ -280,6 +311,7 @@ atf_init_test_cases()
 	: "${MPORT_BIN:=${srcdir}/../mport/mport}"
 	export MPORT_BIN
 
+	atf_add_test_case catalog
 	atf_add_test_case usage_without_command
 	atf_add_test_case help_flag_prints_usage
 	atf_add_test_case rejects_invalid_global_flag

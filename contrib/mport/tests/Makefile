@@ -120,6 +120,7 @@ mportFILES=	Kyuafile \
 		mport_create_test \
 		mport_libexec_test \
 		mport_cli_test \
-		mport_rescue_test
+		mport_rescue_test \
+		mport_system_upgrade_test
 
 .include <bsd.test.mk>
