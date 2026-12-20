@@ -1334,7 +1334,7 @@ xhci_cmd_set_address(struct xhci_softc *sc, uint64_t input_ctx,
 
 	trb.dwTrb3 = htole32(temp);
 
-	return (xhci_do_command(sc, &trb, 500 /* ms */));
+	return (xhci_do_command(sc, &trb, 1000 /* ms */));
 }
 
 static usb_error_t
@@ -1981,7 +1981,7 @@ xhci_setup_generic_chain(struct usb_xfer *xfer)
 	struct xhci_td *td;
 	uint32_t x;
 	uint32_t y;
-	uint8_t mult;
+	uint8_t burst;
 
 	temp.do_isoc_sync = 0;
 	temp.step_td = 0;
@@ -2012,20 +2012,14 @@ xhci_setup_generic_chain(struct usb_xfer *xfer)
 	if (xfer->flags_int.isochronous_xfr) {
 		uint8_t shift;
 
-		/* compute multiplier for ISOCHRONOUS transfers */
-		mult = xfer->endpoint->ecomp ?
-		    UE_GET_SS_ISO_MULT(xfer->endpoint->ecomp->bmAttributes)
-		    : 0;
-		/* check for USB 2.0 multiplier */
-		if (mult == 0) {
-			mult = (xfer->endpoint->edesc->
-			    wMaxPacketSize[1] >> 3) & 3;
+		/* TBC and TLBPC count bursts, not service intervals. */
+		if (usbd_get_speed(xfer->xroot->udev) >= USB_SPEED_SUPER) {
+			burst = (xfer->endpoint->ecomp != NULL) ?
+			    MIN(xfer->endpoint->ecomp->bMaxBurst, 15) + 1 : 1;
+		} else {
+			burst = (xfer->endpoint->edesc->wMaxPacketSize[1] >> 3) & 3;
+			burst = MIN(burst + 1, 3);
 		}
-		/* range check */
-		if (mult > 2)
-			mult = 3;
-		else
-			mult++;
 
 		x = XREAD4(temp.sc, runt, XHCI_MFINDEX);
 
@@ -2101,14 +2095,14 @@ xhci_setup_generic_chain(struct usb_xfer *xfer)
 			xhci_setup_generic_chain_sub(&temp);
 		}
 		x = 1;
-		mult = 1;
+		burst = 1;
 		temp.isoc_delta = 0;
 		temp.isoc_frame = 0;
 		temp.trb_type = xfer->flags_int.control_did_data ?
 		    XHCI_TRB_TYPE_NORMAL : XHCI_TRB_TYPE_DATA_STAGE;
 	} else {
 		x = 0;
-		mult = 1;
+		burst = 1;
 		temp.isoc_delta = 0;
 		temp.isoc_frame = 0;
 		temp.trb_type = XHCI_TRB_TYPE_NORMAL;
@@ -2145,7 +2139,7 @@ xhci_setup_generic_chain(struct usb_xfer *xfer)
 			temp.shortpkt = 0;
 
 			temp.tbc = 0;
-			temp.tlbpc = mult - 1;
+			temp.tlbpc = 0;
 
 		} else if (xfer->flags_int.isochronous_xfr) {
 			uint8_t tdpc;
@@ -2165,11 +2159,11 @@ xhci_setup_generic_chain(struct usb_xfer *xfer)
 			/* compute TD packet count */
 			tdpc = howmany(temp.len, xfer->max_packet_size);
 
-			temp.tbc = howmany(tdpc, mult) - 1;
-			temp.tlbpc = (tdpc % mult);
+			temp.tbc = howmany(tdpc, burst) - 1;
+			temp.tlbpc = (tdpc % burst);
 
 			if (temp.tlbpc == 0)
-				temp.tlbpc = mult - 1;
+				temp.tlbpc = burst - 1;
 			else
 				temp.tlbpc--;
 		} else {
@@ -3796,6 +3790,11 @@ xhci_configure_reset_endpoint(struct usb_xfer *xfer)
  	if (epno == 0)
 		return (USB_ERR_NO_PIPE);		/* invalid */
 
+	USB_BUS_LOCK(udev->bus);
+	drop = pepext->trb_toggle_reset;
+	pepext->trb_toggle_reset = 0;
+	USB_BUS_UNLOCK(udev->bus);
+
 	XHCI_CMD_LOCK(sc);
 
 	/* configure endpoint */
@@ -3816,19 +3815,26 @@ xhci_configure_reset_endpoint(struct usb_xfer *xfer)
 		drop = 0;
 		break;
 	case XHCI_EPCTX_0_EPSTATE_STOPPED:
-		drop = 1;
 		break;
 	case XHCI_EPCTX_0_EPSTATE_HALTED:
 		err = xhci_cmd_reset_ep(sc, 0, epno, index);
-		drop = (err != 0);
-		if (drop)
+		if (err != 0) {
+			drop = 1;
 			DPRINTF("Could not reset endpoint %u\n", epno);
+		}
 		break;
 	default:
-		drop = 1;
+		/*
+		 * xHCI spec 4.6.8:
+		 * The Drop and Add operation resets the toggle bit, which can
+		 * cause a toggle mismatch between the device and host. As a
+		 * result, xHCI may refuse to receive or process the packet.
+		 */
 		err = xhci_cmd_stop_ep(sc, 0, epno, index);
-		if (err != 0)
+		if (err != 0) {
+			drop = 1;
 			DPRINTF("Could not stop endpoint %u\n", epno);
+		}
 		break;
 	}
 
@@ -4093,6 +4099,11 @@ xhci_ep_clear_stall(struct usb_device *udev, struct usb_endpoint *ep)
 	USB_BUS_LOCK(udev->bus);
 	pepext->trb_halted = 1;
 	pepext->trb_running = 0;
+	/*
+	 * The USB stack has cleared its own data toggle value and expects
+	 * the hardware data toggle value to be cleared as well:
+	 */
+	pepext->trb_toggle_reset = 1;
 	USB_BUS_UNLOCK(udev->bus);
 }
 
@@ -4196,9 +4207,11 @@ static void
 xhci_device_resume(struct usb_device *udev)
 {
 	struct xhci_softc *sc = XHCI_BUS2SC(udev->bus);
+	struct xhci_hw_dev *hdev;
 	uint8_t index;
 	uint8_t n;
 	uint8_t p;
+	uint8_t nstreams;
 
 	DPRINTF("\n");
 
@@ -4206,16 +4219,26 @@ xhci_device_resume(struct usb_device *udev)
 	if (udev->parent_hub == NULL)
 		return;
 
-	index = udev->controller_slot_id;
-
 	XHCI_CMD_LOCK(sc);
+	index = udev->controller_slot_id;
+	if (index == 0 || index > sc->sc_noslot ||
+	    sc->sc_hw.devs[index].state == XHCI_ST_DISABLED) {
+		XHCI_CMD_UNLOCK(sc);
+		return;
+	}
+	hdev = &sc->sc_hw.devs[index];
 
-	/* blindly resume all endpoints */
+	/* Resume all enabled endpoints. */
 
 	USB_BUS_LOCK(udev->bus);
 
 	for (n = 1; n != XHCI_MAX_ENDPOINTS; n++) {
-		for (p = 0; p != XHCI_MAX_STREAMS; p++) {
+		if (xhci_get_endpoint_state(udev, n) ==
+		    XHCI_EPCTX_0_EPSTATE_DISABLED)
+			continue;
+		nstreams = (hdev->endp[n].trb_ep_mode == USB_EP_MODE_STREAMS) ?
+		    XHCI_MAX_STREAMS : 1;
+		for (p = 0; p != nstreams; p++) {
 			XWRITE4(sc, door, XHCI_DOORBELL(index),
 			    n | XHCI_DB_SID_SET(p));
 		}
@@ -4240,13 +4263,20 @@ xhci_device_suspend(struct usb_device *udev)
 	if (udev->parent_hub == NULL)
 		return;
 
-	index = udev->controller_slot_id;
-
 	XHCI_CMD_LOCK(sc);
+	index = udev->controller_slot_id;
+	if (index == 0 || index > sc->sc_noslot ||
+	    sc->sc_hw.devs[index].state == XHCI_ST_DISABLED) {
+		XHCI_CMD_UNLOCK(sc);
+		return;
+	}
 
-	/* blindly suspend all endpoints */
+	/* Stop all running endpoints. */
 
 	for (n = 1; n != XHCI_MAX_ENDPOINTS; n++) {
+		if (xhci_get_endpoint_state(udev, n) !=
+		    XHCI_EPCTX_0_EPSTATE_RUNNING)
+			continue;
 		err = xhci_cmd_stop_ep(sc, 1, n, index);
 		if (err != 0) {
 			DPRINTF("Failed to suspend endpoint "

@@ -407,8 +407,6 @@ usbd_get_max_frame_length(const struct usb_endpoint_descriptor *edesc,
 		max_packet_size &= 0x7FF;
 		break;
 	case USB_SPEED_SUPER:
-		max_packet_count += (max_packet_size >> 11) & 3;
-
 		if (ecomp != NULL)
 			max_packet_count += ecomp->bMaxBurst;
 
@@ -517,8 +515,6 @@ usbd_transfer_setup_sub(struct usb_setup_params *parm)
 		xfer->max_packet_size &= 0x7FF;
 		break;
 	case USB_SPEED_SUPER:
-		xfer->max_packet_count += (xfer->max_packet_size >> 11) & 3;
-
 		if (ecomp != NULL)
 			xfer->max_packet_count += ecomp->bMaxBurst;
 

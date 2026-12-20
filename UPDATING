@@ -1,6 +1,10 @@
 Updating Information for MidnightBSD users.
 
 20261220:
+	Update USB controller identification and fix xHCI endpoint recovery,
+	isochronous transfers and USB resume handling.  Rebuild the kernel
+	and USB modules together, then reboot.
+
 	Rebuild the kernel and sound modules for HDMI, DisplayPort, headset
 	and USB audio fixes.  Update mixer(8) and /etc/rc.d/mixer together
 	to keep previous mixer settings if a shutdown query fails.
