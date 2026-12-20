@@ -1,0 +1,22 @@
+#main { background: #f7f9fc; color: #172944; }
+#rail { background-image: linear-gradient(155deg, #182c54, #101c36); color: #c1d0e9; }
+#rail label { color: #bfcee6; }
+#rail .brand { color: white; font-size: 18px; font-weight: bold; }
+#rail .step { padding: 8px 10px; border-radius: 6px; }
+#rail .current { background: #314e80; }
+#rail .current label { color: white; font-weight: bold; }
+#rail .num { color: #8ba6d5; font-size: 12px; }
+#rail .current .num, #rail .done { color: #87ede0; }
+#main .title { font-size: 26px; font-weight: bold; color: #162a49; }
+#main .section { font-weight: bold; color: #20375c; }
+#main .help { color: #496380; }
+#main .warning { color: #ab352e; font-weight: bold; }
+#main .card { border: 1px solid #dbe3ef; border-radius: 9px; background: white; padding: 14px; }
+#main .card label, #main .field, #main checkbutton label { color: #243956; }
+#main .card .help { color: #496380; }
+#main .card .warning { color: #ab352e; }
+#main .footer { border-top: 1px solid #dbe3ef; padding: 14px 24px; }
+#main button { padding: 7px 14px; }
+#main button.primary { background: #225fc0; border-color: #225fc0; color: white; text-shadow: none; font-weight: bold; }
+#main button.erase { background: #af3229; border-color: #af3229; color: white; text-shadow: none; font-weight: bold; }
+#main button.primary:disabled, #main button.erase:disabled { background: #cbd6e6; border-color: #cbd6e6; color: #455877; }

@@ -790,17 +790,21 @@ zfs_create_diskpart()
 	# NOTE: `-F' required to destroy if partitions still exist.
 	# NOTE: Failure is ok here, blank disk will have nothing to destroy.
 	#
-	f_dprintf "$funcname: Exporting ZFS pools..."
-	zpool list -Ho name | while read z_name; do
-		f_eval_catch -d $funcname zpool "$ZPOOL_EXPORT_F" $z_name
-	done
-	f_dprintf "$funcname: Detaching all GELI providers..."
-	geli status | tail -n +2 | while read g_name g_status g_component; do
-		f_eval_catch -d $funcname geli "$GELI_DETACH_F" $g_name
-	done
+	# A live desktop can have unrelated filesystems mounted for rescue.
+	if [ -z "$ZFSBOOT_LIVE_ID" ]; then
+		f_dprintf "$funcname: Exporting ZFS pools..."
+		zpool list -Ho name | while read z_name; do
+			f_eval_catch -d $funcname zpool "$ZPOOL_EXPORT_F" $z_name
+		done
+		f_dprintf "$funcname: Detaching all GELI providers..."
+		geli status | tail -n +2 | while read g_name g_status g_component; do
+			f_eval_catch -d $funcname geli "$GELI_DETACH_F" $g_name
+		done
+	fi
 	f_dprintf "$funcname: Destroying all data/layouts on \`%s'..." "$disk"
 	f_eval_catch -d $funcname gpart "$GPART_DESTROY_F" $disk
-	f_eval_catch -d $funcname graid "$GRAID_DELETE" $disk
+	[ -n "$ZFSBOOT_LIVE_ID" ] ||
+		f_eval_catch -d $funcname graid "$GRAID_DELETE" $disk
 	f_eval_catch -d $funcname zpool "$ZPOOL_LABELCLEAR_F" /dev/$disk
 
 	# Make doubly-sure backup GPT is destroyed
@@ -860,8 +864,11 @@ zfs_create_diskpart()
 				f_dprintf "$funcname: configuring ESP at [%s]" \
 				          "${efibootpart}"
 
+				local esp="$efibootpart"
+				# Never format another disk through a duplicate GPT label.
+				[ -z "$ZFSBOOT_LIVE_ID" ] || esp="/dev/${disk}p1"
 				f_eval_catch $funcname newfs_msdos "$NEWFS_ESP"\
-				             "$efibootpart" \
+				             "$esp" \
 				             || return $FAILURE
 				f_eval_catch $funcname printf "$PRINTF_FSTAB" \
 					     $efibootpart /boot/efi msdosfs \
@@ -1056,6 +1063,10 @@ zfs_create_diskpart()
 		f_eval_catch $funcname printf "$PRINTF_FSTAB" \
 		             /dev/$disk${swappart}.eli none swap sw 0 0 \
 		             $BSDINSTALL_TMPETC/fstab || return $FAILURE
+	elif [ -n "$ZFSBOOT_LIVE_ID" ]; then
+		f_eval_catch $funcname printf "$PRINTF_FSTAB" \
+		             /dev/gpt/swap$index none swap sw 0 0 \
+		             $BSDINSTALL_TMPETC/fstab || return $FAILURE
 	else
 		f_eval_catch $funcname printf "$PRINTF_FSTAB" \
 		             /dev/$disk$swappart none swap sw 0 0 \
@@ -1144,7 +1155,8 @@ zfs_create_boot()
 	# that try to clear existing partitions (see zfs_create_diskpart())
 	# will fail with a `Device Busy' error, leading to `GEOM exists'.
 	#
-	f_eval_catch -d $funcname zpool "$ZPOOL_DESTROY" "$zroot_name"
+	[ -n "$ZFSBOOT_LIVE_ID" ] ||
+		f_eval_catch -d $funcname zpool "$ZPOOL_DESTROY" "$zroot_name"
 
 	#
 	# Prepare the disks and build pool device list(s)
@@ -1152,13 +1164,13 @@ zfs_create_boot()
 	f_dprintf "$funcname: Preparing disk partitions for ZFS pool..."
 
 	# Force 4K sectors using vfs.zfs.vdev.min_auto_ashift=12
-	if [ "$ZFSBOOT_FORCE_4K_SECTORS" ]; then
+	if [ "$ZFSBOOT_FORCE_4K_SECTORS" ] && [ -z "$ZFSBOOT_LIVE_ID" ]; then
 		f_dprintf "$funcname: With 4K sectors..."
 		f_eval_catch $funcname sysctl "$SYSCTL_ZFS_MIN_ASHIFT_12" \
 		    || return $FAILURE
 		sysctl kern.geom.part.mbr.enforce_chs=0
 	fi
-	local n=0
+	local n=${ZFSBOOT_LIVE_ID:-0}
 	for disk in $disks; do
 		zfs_create_diskpart $disk $n || return $FAILURE
 		# Now $bootpart, $targetpart, and $swappart are set (suffix
@@ -1353,7 +1365,7 @@ zfs_create_boot()
 		f_eval_catch $funcname zfs "$ZFS_CREATE_WITH_OPTIONS" \
 		             "${options:+-o $options}" "$zroot_name$dataset" ||
 		             return $FAILURE
-	done
+	done || { [ -z "$ZFSBOOT_LIVE_ID" ] || return $FAILURE; }
 
 	#
 	# Set a mountpoint for the root of the pool so newly created datasets
@@ -1589,6 +1601,28 @@ f_dialog_backtitle "$msg_midnightbsd_installer"
 f_dprintf "BSDINSTALL_CHROOT=[%s]" "$BSDINSTALL_CHROOT"
 f_dprintf "BSDINSTALL_TMPETC=[%s]" "$BSDINSTALL_TMPETC"
 f_dprintf "FSTAB_FMT=[%s]" "$FSTAB_FMT"
+
+# The live installer has already verified the selected whole disk. Run
+# exactly once, without import prompts, retries or global pool cleanup.
+if [ -n "$ZFSBOOT_LIVE_ID" ]; then
+	[ -f /etc/midnightbsd-live ] && [ "$nonInteractive" = YES ] ||
+		exit 1
+	case "$ZFSBOOT_LIVE_ID" in 0*|*[!0-9]*) exit 1 ;; esac
+	case "$ZFSBOOT_DISKS" in
+	ada[0-9]*|da[0-9]*|nda[0-9]*|nvd[0-9]*|vtbd[0-9]*) ;;
+	*) exit 1 ;;
+	esac
+	case "$ZFSBOOT_DISKS" in *[!a-z0-9]*) exit 1 ;; esac
+	geom disk list "$ZFSBOOT_DISKS" |
+	    awk '$1 == "Mode:" && $2 == "r0w0e0" { idle=1 }
+	         END { exit !idle }' || exit 1
+	ZFSBOOT_POOL_NAME=zroot_$ZFSBOOT_LIVE_ID
+	ZFSBOOT_BOOT_TYPE=BIOS+UEFI
+	ZFSBOOT_PARTITION_SCHEME=GPT
+	ZFSBOOT_POOL_CREATE_OPTIONS="-o ashift=12 -O compress=lz4 -O atime=off"
+	zfs_create_boot "$ZFSBOOT_POOL_NAME" "" "$ZFSBOOT_DISKS"
+	exit $?
+fi
 
 pools=$(zpool import | awk '$1 == "pool:" { print $2}')
 for pool in ${pools}; do
