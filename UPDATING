@@ -8,6 +8,9 @@ Updating Information for MidnightBSD users.
 	and levels if enumeration changed.  See mixer_save_default and
 	mixer_save_settings in rc.conf(5) for optional persistence.
 
+	mpi3mr(4) now supports Broadcom SAS5116 supervisor and
+	non-supervisor functions.  Rebuild the mpi3mr module and reboot.
+
 20261219:
 	mport 2.8.10
 
