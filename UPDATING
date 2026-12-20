@@ -12,6 +12,11 @@ Updating Information for MidnightBSD users.
 	and levels if enumeration changed.  See mixer_save_default and
 	mixer_save_settings in rc.conf(5) for optional persistence.
 
+	Add AMD and Intel SATA controller IDs, including Intel Comet Lake
+	RST.  Correct Broadcom BCM5770 port counts and allow AHCI to fall
+	back to MSI or INTx when MSI-X resources are unavailable.  Rebuild
+	the kernel or affected storage modules and reboot.
+
 20261219:
 	mport 2.8.10
 
