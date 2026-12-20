@@ -1,5 +1,13 @@
 Updating Information for MidnightBSD users.
 
+20261220:
+	Rebuild kernel and world together for sndctl(8), PCM equalizer
+	controls and sound device notifications.  Merge /etc/devd/mixer.conf
+	for hotplug restore.  The mixer service migrates numbered HDA and USB
+	state files by device number on first boot.  Check recording sources
+	and levels if enumeration changed.  See mixer_save_default and
+	mixer_save_settings in rc.conf(5) for optional persistence.
+
 20261219:
 	mport 2.8.10
 
