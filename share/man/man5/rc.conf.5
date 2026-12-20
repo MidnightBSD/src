@@ -22,7 +22,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd December 14, 2026
+.Dd December 20, 2026
 .Dt RC.CONF 5
 .Os
 .Sh NAME
@@ -4392,7 +4392,36 @@ enable saving and restoring backlight levels at shutdown and boot time.
 .Pq Vt bool
 If set to
 .Dq Li YES ,
-enable support for sound mixer.
+save mixer controls at orderly shutdown and restore them at boot.
+The default is
+.Dq Li YES .
+For HDA and USB audio, the service matches saved state by device identity
+and restores late arrivals through
+.Xr devd 8 .
+USB devices without a serial number should use the same port.
+Other devices retain their numbered state files.
+On the first boot after an upgrade, check the mixer levels and recording
+source if the device order has changed.
+.It Va mixer_save_default
+.Pq Vt bool
+If enabled with
+.Va mixer_enable ,
+remember the manually selected default PCM device at shutdown.
+Restore it when it becomes available if
+.Va hw.snd.default_auto
+is 1.
+An explicit selection already made on this boot takes precedence.
+The default is
+.Dq Li NO .
+.It Va mixer_save_settings
+.Pq Vt bool
+If enabled with
+.Va mixer_enable ,
+also save and restore per-device virtual playback and recording rates,
+equalizer mode, and preamplifier gain.
+The default is
+.Dq Li NO .
+This can override settings made earlier in the boot process.
 .It Va hcsecd_enable
 .Pq Vt bool
 If set to
