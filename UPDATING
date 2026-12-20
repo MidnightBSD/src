@@ -5,6 +5,11 @@ Updating Information for MidnightBSD users.
 	and USB audio fixes.  Update mixer(8) and /etc/rc.d/mixer together
 	to keep previous mixer settings if a shutdown query fails.
 
+	Add AMD and Intel SATA controller IDs, including Intel Comet Lake
+	RST.  Correct Broadcom BCM5770 port counts and allow AHCI to fall
+	back to MSI or INTx when MSI-X resources are unavailable.  Rebuild
+	the kernel or affected storage modules and reboot.
+
 20261219:
 	mport 2.8.10
 
