@@ -162,7 +162,9 @@ main(int argc, char *argv[])
 			if (!((1 << foo) & devmask))
 				continue;
 			if (ioctl(baz, MIXER_READ(foo),&bar) == -1) {
-			   	warn("MIXER_READ");
+				if (sflag || Sflag)
+					err(1, "MIXER_READ");
+				warn("MIXER_READ");
 				continue;
 			}
 			if (Sflag || sflag) {
@@ -178,6 +180,8 @@ main(int argc, char *argv[])
 		if (n && recmask)
 			printf(" ");
 		print_recsrc(recsrc, recmask, Sflag || sflag);
+		if (fflush(stdout) == EOF || ferror(stdout))
+			err(1, "stdout");
 		return (0);
 	}
 

@@ -1,5 +1,10 @@
 Updating Information for MidnightBSD users.
 
+20261220:
+	Rebuild the kernel and sound modules for HDMI, DisplayPort, headset
+	and USB audio fixes.  Update mixer(8) and /etc/rc.d/mixer together
+	to keep previous mixer settings if a shutdown query fails.
+
 20261219:
 	mport 2.8.10
 

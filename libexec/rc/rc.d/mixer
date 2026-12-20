@@ -35,69 +35,52 @@
 name="mixer"
 desc="Save and restore soundcard mixer values"
 rcvar="mixer_enable"
-stop_cmd="mixer_stop"
-start_cmd="mixer_start"
-reload_cmd="mixer_start"
+stop_cmd="mixer_all mixer_save"
+start_cmd="mixer_all mixer_restore"
+reload_cmd="mixer_all mixer_restore"
 extra_commands="reload"
 
 #
-# List current mixer devices to stdout.
-#
-list_mixers()
-{
-	( cd /dev ; ls mixer* 2>/dev/null )
-}
-
-#
-# Save state of an individual mixer specified as $1
-#
+# Replace a snapshot only after the entire mixer query succeeded.
 mixer_save()
 {
-	local dev
+	local file tmp
 
-	dev="/dev/${1}"
-	if [ -r ${dev} ]; then
-		/usr/sbin/mixer -f ${dev} -s > /var/db/${1}-state 2>/dev/null
+	file="/var/db/$1-state"
+	tmp=$(mktemp "$file.XXXXXX") || return 1
+	if /usr/sbin/mixer -f "/dev/$1" -s > "$tmp" &&
+	    [ -s "$tmp" ] && mv -f "$tmp" "$file"; then
+		return 0
 	fi
+	unlink "$tmp"
+	return 1
 }
 
-#
-# Restore the state of an individual mixer specified as $1
-#
 mixer_restore()
 {
-	local file dev
+	local file args
 
-	dev="/dev/${1}"
-	file="/var/db/${1}-state"
-	if [ -r ${dev} -a -r ${file} ]; then
-		/usr/sbin/mixer -f ${dev} `cat ${file}` > /dev/null
-	fi
+	file="/var/db/$1-state"
+	[ -s "$file" ] || return 0
+	args=$(cat "$file") || return 1
+	( set -f; /usr/sbin/mixer -f "/dev/$1" $args >/dev/null )
 }
 
-#
-# Restore state of all mixers
-#
-mixer_start()
+mixer_all()
 {
-	local mixer
+	local dev rc
 
-	for mixer in `list_mixers`; do
-		mixer_restore ${mixer}
+	rc=0
+	for dev in /dev/mixer[0-9]*; do
+		[ -c "$dev" ] || continue
+		case "${dev#/dev/mixer}" in *[!0-9]*) continue ;; esac
+		if ! "$1" "${dev#/dev/}"; then
+			warn "$1 failed for $dev"
+			rc=1
+		fi
 	done
+	return "$rc"
 }
 
-#
-# Save the state of all mixers
-#
-mixer_stop()
-{
-	local mixer
-
-	for mixer in `list_mixers`; do
-		mixer_save ${mixer}
-	done
-}
-
-load_rc_config $name
+load_rc_config "$name"
 run_rc_command "$1"
