@@ -106,10 +106,12 @@ env_setup() {
 
 	# Set to non-empty value to build dvd1.iso as part of the release.
 	WITH_DVD=
+	WITH_LIVE=
+	LIVE_PYTHON_ABI=312
 	WITH_COMPRESSED_IMAGES=
 
 	# A blessed mport repository and optional package-root override used when
-	# constructing dvd1.iso.
+	# constructing dvd1.iso and live.iso.
 	MPORT_REPOSITORY=
 	DVD_PACKAGE_ROOTS=
 
@@ -139,6 +141,7 @@ env_check() {
 
 	if [ -n "${EMBEDDEDBUILD}" ]; then
 		WITH_DVD=
+		WITH_LIVE=
 		WITH_COMPRESSED_IMAGES=
 		case ${EMBEDDED_TARGET}:${EMBEDDED_TARGET_ARCH} in
 			arm:arm*|arm64:aarch64|riscv:riscv64*)
@@ -199,6 +202,13 @@ env_check() {
 		KERNCONF=\"${KERNEL}\" ${CONF_FILES} ${SRCPORTS} \
 		WITH_DVD=${WITH_DVD} WITH_VMIMAGES=${WITH_VMIMAGES} \
 		WITH_CLOUDWARE=${WITH_CLOUDWARE} XZ_THREADS=${XZ_THREADS}"
+	if [ -n "${WITH_LIVE}" ]; then
+		case "${LIVE_PYTHON_ABI}" in
+		3[0-9][0-9]) ;;
+		*) echo "Invalid LIVE_PYTHON_ABI" >&2; exit 1 ;;
+		esac
+		RELEASE_RMAKEFLAGS="${RELEASE_RMAKEFLAGS} WITH_LIVE=yes LIVE_PYTHON_ABI=${LIVE_PYTHON_ABI}"
+	fi
 	if [ -n "${MPORT_REPOSITORY}" ]; then
 		RELEASE_RMAKEFLAGS="${RELEASE_RMAKEFLAGS} MPORT_REPOSITORY=${MPORT_REPOSITORY}"
 	fi

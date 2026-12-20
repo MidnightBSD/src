@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Sourced by /etc/rc.d/local on the live ISO only.
+
+live_desktop()
+(
+	PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+	export PATH USER=root LOGNAME=root TERM=xterm
+	umask 077
+	HOME=$(mktemp -d /tmp/midnightbsd-live.XXXXXXXX) || exit 1
+	XDG_RUNTIME_DIR=$HOME/run
+	export HOME XDG_RUNTIME_DIR
+	cd "$HOME" || exit 1
+	mkdir -p "$XDG_RUNTIME_DIR" .config/autostart /tmp/bsdinstall_etc || exit 1
+	ln -s /usr/local/share/applications/midnightbsd-install.desktop \
+	    .config/autostart/midnightbsd-install.desktop || exit 1
+	umask 022
+
+	# D-Bus and local can be ordered either way by rcorder.
+	service dbus onestatus >/dev/null 2>&1 || service dbus onestart || exit 1
+	export XDG_CURRENT_DESKTOP=MidnightWorkspace XDG_SESSION_TYPE=x11
+	export BSDINSTALL_CONFIGCURRENT=yes
+	echo "Starting Midnight Workspace. Log out to use the text installer."
+	exec startx /usr/local/bin/midnightbsd-session -- -nolisten tcp
+)
+
+if [ ! -f /etc/installerconfig ] && [ -z "${LIVE_STARTED:-}" ] &&
+    kbdcontrol -d >/dev/null 2>&1; then
+	LIVE_STARTED=yes
+	live_desktop || echo "Desktop unavailable. Starting the text installer."
+fi
+. /etc/rc.local.cli
