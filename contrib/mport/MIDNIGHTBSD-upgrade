@@ -10,7 +10,7 @@ To upgrade to a new version:
 
 1. Clone upstream and check out the release tag:
      git clone https://github.com/midnightbsd/mport.git
-     git -C mport checkout 2.8.10
+     git -C mport checkout 2.8.11
    The version is defined by MPORT_VERSION in libmport/mport_private.h.
 
 2. Use the vendor-update skill:
