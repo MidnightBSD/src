@@ -23,7 +23,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd February 15, 2025
+.Dd December 19, 2026
 .Dt SOUND 4
 .Os
 .Sh NAME
@@ -199,9 +199,11 @@ The Parametric Software Equalizer (EQ) enables the use of
 controls (bass and treble).
 Commonly used for ear-candy or frequency compensation due to the vast
 difference in hardware quality.
-EQ is disabled by default, but can be enabled with the
-.Va hint.pcm.%d.eq
-tunable.
+EQ is disabled by default.
+The primary mixer exposes bass and treble controls without a loader hint.
+Use
+.Va dev.pcm.%d.eq
+to enable software equalization before starting playback.
 .Ss VCHANs
 Each device can optionally support more playback and recording channels
 than physical hardware provides by using
@@ -235,7 +237,6 @@ The following tunables can not be changed during runtime using
 .It Va hint.pcm.%d.eq
 Set to 1 or 0 to explicitly enable (1) or disable (0) the equalizer.
 Requires a driver reload if changed.
-Enabling this will make bass and treble controls appear in mixer applications.
 This tunable is undefined by default.
 Equalizing is disabled by default.
 .It Va hint.pcm.%d.vpc
@@ -433,6 +434,14 @@ the definitive format/rate target.
 The recommended way to use bitperfect mode is to disable VCHANs and enable this
 sysctl.
 Default is disabled.
+.It Va dev.pcm.%d.eq
+Set to 1 to enable software tone controls, 0 to disable tone filtering,
+or 2 to bypass both the filters and preamp.
+Streams opened without an equalizer may need to be reopened to enable it.
+.It Va dev.pcm.%d.eq_preamp
+Set the equalizer preamplifier gain in decibels, for example
+.Li -3.0dB .
+The default is 0 dB.
 .It Va dev.pcm.%d.[play|rec].vchans
 Enable (1) or disable (0) VCHANs.
 Default is enabled.
@@ -530,6 +539,34 @@ See
 for a complete list of the supported
 .Fn ioctl
 functions.
+.Ss Device notifications
+The driver sends
+.Xr devd 8
+events with system
+.Dv SND .
+Subsystem
+.Dv DEVICE
+reports
+.Dv ATTACH
+with
+.Li cdev=dspN
+when each device is ready, including devices that are not the default.
+Subsystem
+.Dv CONN
+reports the default device with the same
+.Va cdev
+field and type
+.Dv IN
+for recording and
+.Dv OUT
+for playback.
+A duplex device generates both events.
+When the last default device disappears,
+.Dv CONN
+reports
+.Dv NODEV
+without a device name.
+Changing the default does not move existing streams.
 .Sh FILES
 The
 .Nm
@@ -624,6 +661,7 @@ A device node is not created properly.
 .Xr devfs 5 ,
 .Xr device.hints 5 ,
 .Xr loader.conf 5 ,
+.Xr devd 8 ,
 .Xr dmesg 8 ,
 .Xr kldload 8 ,
 .Xr mixer 8 ,

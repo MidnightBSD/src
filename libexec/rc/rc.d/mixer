@@ -36,72 +36,235 @@ name="mixer"
 desc="Save and restore soundcard mixer values"
 rcvar="mixer_enable"
 stop_cmd="mixer_stop"
-start_cmd="mixer_start"
-reload_cmd="mixer_start"
-extra_commands="reload"
+start_cmd="mixer_all start"
+reload_cmd="mixer_all start"
+extra_commands="reload attach"
+attach_cmd="mixer_attach"
 
-#
-# List current mixer devices to stdout.
-#
-list_mixers()
+# Include the endpoint as well as the controller. USB addresses and pcm
+# numbers change with enumeration order. Use the port path without a serial.
+mixer_id()
 {
-	( cd /dev ; ls mixer* 2>/dev/null )
+	local node parent info loc path index
+
+	node=dev.pcm.$1
+	parent=$(sysctl -n "$node.%parent") || return 1
+	case "$parent" in
+	hdaa*)
+		path=$(sysctl -n "$node.%location" "$node.%desc") || return 1
+		for node in hdaa hdacc hdac; do
+			[ "${parent%%[0-9]*}" = "$node" ] || return 1
+			node=dev.$node.${parent##*[!0-9]}
+			loc=$(sysctl -n "$node.%location") || return 1
+			path="$path/$loc"
+			parent=$(sysctl -n "$node.%parent") || return 1
+		done
+		;;
+	uaudio*)
+		# Older kernels have no stable USB child index.
+		index=$(sysctl -n "$node.uaudio_index" 2>/dev/null)
+		if [ -z "$index" ]; then
+			echo "mixer$1"
+			return
+		fi
+		node=dev.uaudio.${parent#uaudio}
+		info=$(sysctl -n "$node.%pnpinfo") || return 1
+		[ -n "$info" ] || return 1
+		path="$index/$info"
+		case "$info" in
+		*'sernum=""'*)
+			while :; do
+				loc=$(sysctl -n "$node.%location") || return 1
+				parent=$(sysctl -n "$node.%parent") || return 1
+				case "$loc" in
+				*' port='*) loc=${loc#* port=}
+					path="$path/${loc%% *}" ;;
+				esac
+				case "$parent" in
+				uhub*) node=dev.uhub.${parent#uhub} ;;
+				*) path="$path/$parent"; break ;;
+				esac
+			done
+			;;
+		esac
+		;;
+	*)	echo "mixer$1"; return ;;
+	esac
+	path=$(printf '%s\n' "$path" | sha256 -q) || return 1
+	echo "mixer-$path"
 }
 
-#
-# Save state of an individual mixer specified as $1
-#
+# Accept only mixer -o assignments and the old 4.1 mixer -s pairs.
+# Replace the initial recording source before adding subsequent sources.
+mixer_args()
+{
+	awk '
+	function source(name) {
+		if (name !~ /^[a-z][a-z0-9]*$/) exit 1
+		print name ".recsrc=" (sources++ ? "add" : "set")
+	}
+	{
+		for (i = 1; i <= NF; i++) {
+			v = $i
+			if (v ~ /^[a-z][a-z0-9]*\.volume=[01]\.[0-9][0-9]:[01]\.[0-9][0-9]$/ ||
+			    v ~ /^[a-z][a-z0-9]*\.mute=(on|off)$/)
+				print v
+			else if (sub(/\.recsrc=(add|set)$/, "", v))
+				source(v)
+			else if (v == "=rec" || v == "+rec")
+				source($(++i))
+			else if (v ~ /^[a-z][a-z0-9]*$/ &&
+			    $(++i) ~ /^[0-9]+:[0-9]+$/) {
+				split($i, a, ":")
+				if (a[1] > 100 || a[2] > 100) exit 1
+				printf "%s.volume=%d%%:%d%%\n", v, a[1], a[2]
+			} else exit 1
+		}
+	}' "$1"
+}
+
+# Only replay per-device settings. In particular, sndctl realtime settings
+# affect the entire system.
+mixer_settings()
+{
+	local key value
+
+	for key in play.vchanrate rec.vchanrate eq_preamp eq; do
+		value=$(sysctl -n "dev.pcm.$1.$key" 2>/dev/null) || continue
+		[ -n "$value" ] || continue
+		printf '%s %s\n' "$key" "$value" || return 1
+	done
+	return 0
+}
+
 mixer_save()
 {
-	local dev
+	local file tmp
 
-	dev="/dev/${1}"
-	if [ -r ${dev} ]; then
-		/usr/sbin/mixer -f ${dev} -o > /var/db/${1}-state 2>/dev/null
+	file="/var/db/$2-state"
+	tmp=$(mktemp "$file.XXXXXX") || return 1
+	if ! ( /usr/sbin/mixer -f "/dev/mixer$1" -o > "$tmp" &&
+	    [ -s "$tmp" ] && mixer_args "$tmp" >/dev/null &&
+	    mv -f "$tmp" "$file" ); then
+		unlink "$tmp"
+		return 1
 	fi
+	checkyesno mixer_save_settings || return 0
+	file="/var/db/$2-settings"
+	tmp=$(mktemp "$file.XXXXXX") || return 1
+	if mixer_settings "$1" > "$tmp" && mv -f "$tmp" "$file"; then
+		return 0
+	fi
+	unlink "$tmp"
+	return 1
 }
 
-#
-# Restore the state of an individual mixer specified as $1
-#
 mixer_restore()
 {
-	local file dev
+	local file args key value rc errors
 
-	dev="/dev/${1}"
-	file="/var/db/${1}-state"
-	if [ -r ${dev} -a -r ${file} ]; then
-		/usr/sbin/mixer -f ${dev} `cat ${file}` > /dev/null
+	rc=0
+	file="/var/db/$2-state"
+	if [ ! -f "$file" ] && [ "$3" = start ]; then
+		file="/var/db/mixer$1-state"
 	fi
+	if [ -s "$file" ]; then
+		args=$(mixer_args "$file") || return 1
+		[ -n "$args" ] || return 1
+		# mixer can warn about an unsupported control and exit zero.
+		errors=$(set -f; /usr/sbin/mixer -f "/dev/mixer$1" $args \
+		    2>&1 >/dev/null) || rc=1
+		if [ -n "$errors" ]; then
+			warn "$errors"
+			rc=1
+		fi
+		[ "$rc" = 0 ] || return 1
+		if [ "$file" != "/var/db/$2-state" ]; then
+			mv "$file" "/var/db/$2-state" || return 1
+		fi
+	fi
+	file="/var/db/$2-settings"
+	if checkyesno mixer_save_settings && [ -f "$file" ]; then
+		while read -r key value; do
+			case "$key" in
+			play.vchanrate|rec.vchanrate|eq_preamp|eq) ;;
+			*) rc=1; continue ;;
+			esac
+			[ -n "$value" ] || continue
+			sysctl -q "dev.pcm.$1.$key=$value" >/dev/null || rc=1
+		done < "$file"
+	fi
+	if checkyesno mixer_save_default && [ -f /var/db/mixer-default ] &&
+	    [ "$(cat /var/db/mixer-default)" = "$2" ] &&
+	    [ "$(sysctl -n hw.snd.default_auto)" = 1 ]; then
+		sysctl -q "hw.snd.default_unit=$1" >/dev/null || rc=1
+	fi
+	return "$rc"
 }
 
-#
-# Restore state of all mixers
-#
-mixer_start()
+mixer_device()
 {
-	local mixer
+	local id
 
-	for mixer in `list_mixers`; do
-		mixer_restore ${mixer}
-	done
+	id=$(mixer_id "$1") || return 1
+	[ -n "$id" ] || return 1
+	case "$2" in
+	stop) mixer_save "$1" "$id" ;;
+	attach) [ "$id" = "mixer$1" ] || mixer_restore "$1" "$id" attach ;;
+	start) mixer_restore "$1" "$id" start ;;
+	esac
 }
 
-#
-# Save the state of all mixers
-#
+mixer_all()
+{
+	local dev unit rc
+
+	rc=0
+	for dev in /dev/mixer[0-9]*; do
+		[ -c "$dev" ] || continue
+		unit=${dev#/dev/mixer}
+		case "$unit" in *[!0-9]*) continue ;; esac
+		if ! mixer_device "$unit" "$1"; then
+			warn "Cannot $1 mixer state for $dev"
+			rc=1
+		fi
+	done
+	return "$rc"
+}
+
 mixer_stop()
 {
-	local mixer
+	local id unit tmp rc auto
 
-	for mixer in `list_mixers`; do
-		mixer_save ${mixer}
-	done
+	rc=0
+	mixer_all stop || rc=1
+	if checkyesno mixer_save_default && [ -c /dev/sndstat ]; then
+		auto=$(sysctl -n hw.snd.default_auto) || return 1
+		id=auto
+		if [ "$auto" = 0 ]; then
+			unit=$(sysctl -n hw.snd.default_unit) || return 1
+			id=$(mixer_id "$unit") || return 1
+		fi
+		tmp=$(mktemp /var/db/mixer-default.XXXXXX) || return 1
+		if ! (echo "$id" > "$tmp" && mv -f "$tmp" /var/db/mixer-default); then
+			unlink "$tmp"
+			return 1
+		fi
+	fi
+	return "$rc"
 }
 
-load_rc_config $name
+mixer_attach()
+{
+	mixer_device "$mixer_unit" attach
+}
 
-# doesn't make sense to run in a svcj: config setting
+load_rc_config "$name"
 mixer_svcj="NO"
-
+case "$1" in
+attach)
+	mixer_unit=${2#dsp}
+	case "$mixer_unit" in ''|*[!0-9]*) exit 1 ;; esac
+	;;
+esac
 run_rc_command "$1"

@@ -107,6 +107,28 @@ snd_setup_intr(device_t dev, struct resource *res, int flags, driver_intr_t hand
 	return bus_setup_intr(dev, res, flags, NULL, hand, param, cookiep);
 }
 
+/* Notify listeners only after the new default's device node is ready. */
+static void
+pcm_hotswap(void)
+{
+	struct snddev_info *d;
+	char buf[32];
+
+	mtx_assert(bus_topo_mtx(), MA_OWNED);
+	if (snd_unit < 0) {
+		devctl_notify("SND", "CONN", "NODEV", NULL);
+		return;
+	}
+	d = devclass_get_softc(pcm_devclass, snd_unit);
+	if (!PCM_REGISTERED(d) || d->dsp_dev == NULL)
+		return;
+	snprintf(buf, sizeof(buf), "cdev=dsp%d", snd_unit);
+	if (d->reccount > 0)
+		devctl_notify("SND", "CONN", "IN", buf);
+	if (d->playcount > 0)
+		devctl_notify("SND", "CONN", "OUT", buf);
+}
+
 static int
 sysctl_hw_snd_default_unit(SYSCTL_HANDLER_ARGS)
 {
@@ -124,6 +146,7 @@ sysctl_hw_snd_default_unit(SYSCTL_HANDLER_ARGS)
 		}
 		snd_unit = unit;
 		snd_unit_auto = 0;
+		pcm_hotswap();
 		bus_topo_unlock();
 	}
 	return (error);
@@ -217,7 +240,7 @@ pcm_best_unit(int old)
 
 	best = -1;
 	bestprio = -100;
-	bus_topo_lock();
+	mtx_assert(bus_topo_mtx(), MA_OWNED);
 	for (i = 0; pcm_devclass != NULL &&
 	    i < devclass_get_maxunit(pcm_devclass); i++) {
 		d = devclass_get_softc(pcm_devclass, i);
@@ -233,7 +256,6 @@ pcm_best_unit(int old)
 			bestprio = prio;
 		}
 	}
-	bus_topo_unlock();
 
 	return (best);
 }
@@ -242,6 +264,8 @@ int
 pcm_setstatus(device_t dev, char *str)
 {
 	struct snddev_info *d = device_get_softc(dev);
+	char buf[32];
+	int error;
 
 	/* should only be called once */
 	if (d->flags & SD_F_REGISTERED)
@@ -264,7 +288,12 @@ pcm_setstatus(device_t dev, char *str)
 	 * tunable sysctls won't work:
 	 */
 	pcm_sysinit(dev);
+	sndstat_register(dev, d->status);
+	error = dsp_make_dev(dev);
+	if (error != 0)
+		return (error);
 
+	bus_topo_lock();
 	if (snd_unit_auto < 0)
 		snd_unit_auto = (snd_unit < 0) ? 1 : 0;
 	if (snd_unit < 0 || snd_unit_auto > 1)
@@ -272,9 +301,13 @@ pcm_setstatus(device_t dev, char *str)
 	else if (snd_unit_auto == 1)
 		snd_unit = pcm_best_unit(snd_unit);
 
-	sndstat_register(dev, d->status);
+	snprintf(buf, sizeof(buf), "cdev=dsp%d", device_get_unit(dev));
+	devctl_notify("SND", "DEVICE", "ATTACH", buf);
+	if (snd_unit == device_get_unit(dev))
+		pcm_hotswap();
+	bus_topo_unlock();
 
-	return (dsp_make_dev(dev));
+	return (0);
 }
 
 uint32_t
@@ -421,8 +454,7 @@ pcm_sysinit(device_t dev)
 	    "mode (1=mixer, 2=play, 4=rec. The values are OR'ed if more than "
 	    "one mode is supported)");
 	vchan_initsys(dev);
-	if (d->flags & SD_F_EQ)
-		feeder_eq_initsys(dev);
+	feeder_eq_initsys(dev);
 }
 
 int
@@ -508,11 +540,14 @@ pcm_unregister(device_t dev)
 	cv_destroy(&d->cv);
 	snd_mtxfree(d->lock);
 
+	bus_topo_lock();
 	if (snd_unit == device_get_unit(dev)) {
 		snd_unit = pcm_best_unit(-1);
 		if (snd_unit_auto == 0)
 			snd_unit_auto = 1;
+		pcm_hotswap();
 	}
+	bus_topo_unlock();
 
 	return (0);
 }

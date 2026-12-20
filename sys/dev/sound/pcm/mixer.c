@@ -310,7 +310,8 @@ mixer_set(struct snd_mixer *m, u_int dev, u_int32_t muted, u_int lev)
 		if (dev == SOUND_MIXER_PCM && (d->flags & SD_F_SOFTPCMVOL))
 			(void)mixer_set_softpcmvol(m, d, l, r);
 		else if ((dev == SOUND_MIXER_TREBLE ||
-		    dev == SOUND_MIXER_BASS) && (d->flags & SD_F_EQ))
+		    dev == SOUND_MIXER_BASS) &&
+		    (d->flags & (SD_F_EQ | SD_F_EQ_ENABLED)))
 			(void)mixer_set_eq(m, d, dev, (l + r) >> 1);
 		else if (realdev != SOUND_MIXER_NONE &&
 		    MIXER_SET(m, realdev, l, r) < 0) {
@@ -490,8 +491,14 @@ mix_setdevs(struct snd_mixer *m, u_int32_t v)
 	d = device_get_softc(m->dev);
 	if (d != NULL && (d->flags & SD_F_SOFTPCMVOL))
 		v |= SOUND_MASK_PCM;
-	if (d != NULL && (d->flags & SD_F_EQ))
+	if (m->type == MIXER_TYPE_PRIMARY) {
+		/* Keep software tone controls writable with EQ disabled. */
+		if ((v & SOUND_MASK_TREBLE) == 0)
+			m->realdev[SOUND_MIXER_TREBLE] = SOUND_MIXER_NONE;
+		if ((v & SOUND_MASK_BASS) == 0)
+			m->realdev[SOUND_MIXER_BASS] = SOUND_MIXER_NONE;
 		v |= SOUND_MASK_TREBLE | SOUND_MASK_BASS;
+	}
 	for (i = 0; i < SOUND_MIXER_NRDEVICES; i++) {
 		if (m->parent[i] < SOUND_MIXER_NRDEVICES)
 			v |= 1 << m->parent[i];

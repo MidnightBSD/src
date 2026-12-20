@@ -209,6 +209,8 @@ next:
 
 	if (pall)
 		printall(m, oflag);
+	if (oflag && (fflush(stdout) == EOF || ferror(stdout)))
+		err(1, "stdout");
 	(void)mixer_close(m);
 
 	return (0);
