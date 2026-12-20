@@ -74,8 +74,9 @@ static int check_for_upwards_depends(mportInstance *, mportPackageMeta *);
 static void warn_ignored_rmdir_error(/*@notnull@*/ mportInstance *, /*@notnull@*/ const char *);
 
 /*
- * The set of directory paths this package owns that another installed package
- * also owns. Built once per delete; see build_shared_dir_set().
+ * The set of paths this package owns that another installed package also owns:
+ * directories (build_shared_dir_set()) or files (build_shared_file_set()).
+ * Built once per delete.
  */
 struct shared_dir_set {
 	/*@only@*/ char **paths; /* sorted with strcmp(), for bsearch() */
@@ -95,6 +96,11 @@ struct dup_file_set {
 
 static int build_shared_dir_set(/*@notnull@*/ mportInstance *, /*@notnull@*/ mportPackageMeta *,
     /*@out@*/ /*@notnull@*/ struct shared_dir_set *);
+static int build_shared_file_set(/*@notnull@*/ mportInstance *, /*@notnull@*/ mportPackageMeta *,
+    /*@out@*/ /*@notnull@*/ struct shared_dir_set *);
+static int collect_shared_path_set(/*@notnull@*/ mportInstance *, /*@notnull@*/ sqlite3_stmt *,
+    /*@out@*/ /*@notnull@*/ struct shared_dir_set *);
+static bool in_shared_set(/*@notnull@*/ const struct shared_dir_set *, /*@null@*/ const char *);
 static void free_shared_dir_set(/*@notnull@*/ struct shared_dir_set *);
 static int build_dup_file_set(/*@notnull@*/ mportInstance *, /*@notnull@*/ mportPackageMeta *,
     /*@out@*/ /*@notnull@*/ struct dup_file_set *);
@@ -153,6 +159,7 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 	struct stat st;
 	char hash[65];
 	struct shared_dir_set shared_dirs;
+	struct shared_dir_set shared_files;
 	struct dup_file_set dup_files;
 	ssize_t dup_idx;
 
@@ -233,6 +240,18 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 		RETURN_CURRENT_ERROR;
 	}
 
+	/*
+	 * A file that moved to another package, which was installed or updated
+	 * first, now belongs to that package too.  Removing it here would take
+	 * it away from the package that still owns it.
+	 */
+	if (build_shared_file_set(mport, pack, &shared_files) != MPORT_OK) {
+		sqlite3_finalize(stmt);
+		free_shared_dir_set(&shared_dirs);
+		free_dup_file_set(&dup_files);
+		RETURN_CURRENT_ERROR;
+	}
+
 	cwd = pack->prefix;
 
 	while (1) {
@@ -247,6 +266,7 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 			sqlite3_finalize(stmt);
 			free_shared_dir_set(&shared_dirs);
 			free_dup_file_set(&dup_files);
+			free_shared_dir_set(&shared_files);
 			RETURN_CURRENT_ERROR;
 		}
 
@@ -268,6 +288,7 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 				sqlite3_finalize(stmt);
 				free_shared_dir_set(&shared_dirs);
 				free_dup_file_set(&dup_files);
+				free_shared_dir_set(&shared_files);
 				RETURN_CURRENT_ERROR;
 			}
 			if (type == ASSET_CONFIG &&
@@ -275,6 +296,7 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 				sqlite3_finalize(stmt);
 				free_shared_dir_set(&shared_dirs);
 				free_dup_file_set(&dup_files);
+				free_shared_dir_set(&shared_files);
 				RETURN_CURRENT_ERROR;
 			}
 			if (retain != 0 || type == ASSET_CONFIG)
@@ -323,6 +345,11 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 			/* falls through */
 		case ASSET_SAMPLE_OWNER_MODE:
 			(mport->progress_step_cb)(++current, total, file);
+
+			/* another installed package owns this file now; leave it */
+			if (in_shared_set(&shared_files, data))
+				break; /* next asset */
+
 			dup_idx = find_dup_file(&dup_files, data);
 
 			if (lstat(file, &st) != 0) {
@@ -496,6 +523,7 @@ mport_delete_primative(mportInstance *mport, mportPackageMeta *pack, int force)
 	sqlite3_finalize(stmt);
 	free_shared_dir_set(&shared_dirs);
 	free_dup_file_set(&dup_files);
+	free_shared_dir_set(&shared_files);
 
 	if (!mport->systemTransaction &&
 	    (run_unexec(mport, pack, ASSET_POSTUNEXEC) != MPORT_OK ||
@@ -603,11 +631,6 @@ static int
 build_shared_dir_set(mportInstance *mport, mportPackageMeta *pack, struct shared_dir_set *set)
 {
 	sqlite3_stmt *stmt;
-	const char *data;
-	char **paths = NULL;
-	char **grown;
-	size_t count = 0, capacity = 0;
-	int ret;
 
 	set->paths = NULL;
 	set->count = 0;
@@ -619,6 +642,57 @@ build_shared_dir_set(mportInstance *mport, mportPackageMeta *pack, struct shared
 		ASSET_AUTODIR, pack->name, ASSET_DIR, ASSET_DIRRM, ASSET_DIRRMTRY,
 		ASSET_DIR_OWNER_MODE, ASSET_AUTODIR) != MPORT_OK)
 		RETURN_CURRENT_ERROR;
+
+	return (collect_shared_path_set(mport, stmt, set));
+}
+
+/*
+ * Collect the files owned by pack that another installed package also owns,
+ * such as a file that moved from pack to a package installed or updated before
+ * it.  Rows of a package that is not in the packages table do not count: they
+ * are leftovers and must not keep a file on disk forever.
+ *
+ * With the force flag set the delete removes every file pack lists, as it
+ * always did, so the set is left empty.
+ */
+static int
+build_shared_file_set(mportInstance *mport, mportPackageMeta *pack, struct shared_dir_set *set)
+{
+	sqlite3_stmt *stmt;
+
+	set->paths = NULL;
+	set->count = 0;
+
+	if (mport->force)
+		return (MPORT_OK);
+
+	if (mport_db_prepare(mport->db, &stmt,
+		"SELECT DISTINCT data FROM assets WHERE pkg!=%Q AND type IN (%d, %d, %d) "
+		"AND pkg IN (SELECT pkg FROM packages) "
+		"AND data IN (SELECT data FROM assets WHERE pkg=%Q AND type IN (%d, %d, %d))",
+		pack->name, ASSET_FILE, ASSET_FILE_OWNER_MODE, ASSET_INFO, pack->name, ASSET_FILE,
+		ASSET_FILE_OWNER_MODE, ASSET_INFO) != MPORT_OK)
+		RETURN_CURRENT_ERROR;
+
+	return (collect_shared_path_set(mport, stmt, set));
+}
+
+/*
+ * Read the single data column stmt returns into set, sorted for bsearch(),
+ * and finalize stmt.  The result is bounded by the deleted package's own asset
+ * count, not by the size of the assets table.
+ */
+static int
+collect_shared_path_set(mportInstance *mport, sqlite3_stmt *stmt, struct shared_dir_set *set)
+{
+	const char *data;
+	char **paths = NULL;
+	char **grown;
+	size_t count = 0, capacity = 0;
+	int ret;
+
+	set->paths = NULL;
+	set->count = 0;
 
 	while (1) {
 		ret = sqlite3_step(stmt);
@@ -669,6 +743,16 @@ error:
 		free(paths[--count]);
 	free(paths);
 	RETURN_CURRENT_ERROR;
+}
+
+static bool
+in_shared_set(const struct shared_dir_set *set, const char *path)
+{
+	if (path == NULL || set->count == 0)
+		return false;
+
+	return (bsearch(&path, set->paths, set->count, sizeof(*set->paths), cmp_dir_path) !=
+	    NULL);
 }
 
 static void
