@@ -40,10 +40,17 @@ esac
 [ -n "$DVD_PACKAGE_ROOTS" ] || fail "DVD_PACKAGE_ROOTS is empty"
 command -v sqlite3 >/dev/null 2>&1 || fail "sqlite3 is required"
 command -v sha256 >/dev/null 2>&1 || fail "sha256 is required"
-duplicate=$(sqlite3 -readonly "$INDEX" \
-    "SELECT pkg FROM packages GROUP BY pkg HAVING count(*) > 1 LIMIT 1;")
-[ -z "$duplicate" ] ||
-	fail "package '$duplicate' has multiple entries in the blessed index"
+# Live media may use a repository with multiple versions of unrelated
+# ports. Never guess which version to install or show in the catalog.
+catalog_filter=
+if [ "${1:-}" = --live ]; then
+	catalog_filter="AND pkg NOT IN (SELECT pkg FROM packages GROUP BY pkg HAVING count(*) > 1)"
+else
+	duplicate=$(sqlite3 -readonly "$INDEX" \
+	    "SELECT pkg FROM packages GROUP BY pkg HAVING count(*) > 1 LIMIT 1;")
+	[ -z "$duplicate" ] ||
+		fail "package '$duplicate' has multiple entries in the blessed index"
+fi
 
 workdir=$(mktemp -d -t pkg-stage.XXXXXX)
 trap 'rm -rf "$workdir"' EXIT HUP INT TERM
@@ -86,7 +93,7 @@ sqlite3 -readonly -noheader -tabs "$INDEX" \
     "SELECT pkg, version,
     coalesce(nullif(replace(replace(replace(comment, char(9), ' '),
     char(10), ' '), char(13), ' '), ''), pkg), bundlefile
-    FROM packages WHERE type=0 ORDER BY pkg, version;" \
+    FROM packages WHERE type=0 $catalog_filter ORDER BY pkg, version;" \
     > "$PACKAGE_DEST/catalog.tsv"
 chmod 0644 "$PACKAGE_DEST/catalog.tsv"
 
@@ -94,7 +101,7 @@ while IFS="$TAB" read -r pkg version; do
 	validate_atom "$pkg"
 	validate_atom "$version"
 	count=$(sqlite3 -readonly "$INDEX" \
-	    "SELECT count(*) FROM packages WHERE pkg='$pkg' AND version='$version';")
+	    "SELECT count(*) FROM packages WHERE pkg='$pkg' AND version='$version' $catalog_filter;")
 	[ "$count" -eq 1 ] ||
 		fail "dependency '$pkg-$version' has $count matching index entries"
 
