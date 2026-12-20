@@ -127,6 +127,7 @@ SUBDIR=	\
 	filemon \
 	firewire \
 	firmware \
+	${_ftcam} \
 	${_ftwd} \
 	fusefs \
 	${_fxp} \
@@ -828,6 +829,7 @@ _amdcppc=	amdcppc
 _amdgpio=	amdgpio
 _atlantic=	atlantic
 _ccp=		ccp
+_ftcam=		ftcam
 _iavf=		iavf
 _ioat=		ioat
 _ixl=		ixl

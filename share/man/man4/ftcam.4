@@ -1,0 +1,93 @@
+.\"
+.\" Copyright (c) 2026 Abdelkader Boudih <seuros@FreeBSD.org>
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd December 20, 2026
+.Dt FTCAM 4 amd64
+.Os
+.Sh NAME
+.Nm ftcam
+.Nd Apple FaceTime HD PCIe camera driver
+.Sh SYNOPSIS
+After installing the firmware, load the module as root:
+.Bd -literal -offset indent
+kldload ftcam
+.Ed
+.Pp
+To load the driver automatically after the root filesystem is mounted,
+add
+.Li ftcam
+to
+.Va kld_list
+in
+.Xr rc.conf 5 .
+.Sh DESCRIPTION
+The
+.Nm
+driver supports the FaceTime HD camera found in MacBook Air and MacBook Pro
+models from 2013 to 2015.
+The camera is a
+.Xr video 4
+provider, reached through
+.Pa /dev/videoN
+with the V4L2 interface.
+.Pp
+The driver offers YUYV, UYVY and NV12 at 1280x720, 960x540, 640x480,
+640x360 and 320x240, at 30, 25, 20, 15, 10 or 5 frames per second.
+Brightness, contrast, saturation, hue, white balance, sharpness,
+noise reduction and exposure bias are available as controls.
+.Pp
+The camera is powered off while no process has it open.
+.Sh HARDWARE
+The
+.Nm
+driver supports the following hardware:
+.Bl -bullet -compact
+.It
+Broadcom 1570 FaceTime HD camera
+.Pq PCI ID 14e4:1570
+.El
+.Sh FILES
+.Bl -tag -width "/boot/firmware/ftcam/firmware.bin" -compact
+.It Pa /boot/firmware/ftcam/firmware.bin
+Camera firmware.
+.It Pa /boot/firmware/ftcam/*_01XX.dat
+Image tuning for the installed sensor.
+Without it the camera works with untuned image quality.
+.It Pa /dev/videoN
+Video capture device.
+.El
+.Pp
+The firmware and tuning files are not distributed with
+.Mx .
+Extract the files from the macOS camera driver for the machine.
+Install the uncompressed firmware as
+.Pa /boot/firmware/ftcam/firmware.bin
+and place the matching sensor tuning file in the same directory.
+Load the module after the firmware is available so that the driver
+can retain the firmware for subsequent unprivileged camera opens.
+.Sh DIAGNOSTICS
+If firmware loading fails, check the file path and permissions and
+review the kernel messages with
+.Xr dmesg 8 .
+Missing sensor tuning data affects image quality but does not
+prevent capture.
+.Sh SEE ALSO
+.Xr uvideo 4 ,
+.Xr video 4 ,
+.Xr rc.conf 5 ,
+.Xr kldload 8 ,
+.Xr firmware 9
+.Sh HISTORY
+The
+.Nm
+driver originated in
+.Fx 16.0
+and first appeared in
+.Mx 4.2 .
+.Sh AUTHORS
+.An Abdelkader Boudih Aq Mt seuros@FreeBSD.org
+.Sh CAVEATS
+Stop any active capture before suspending the system.
+The driver refuses to suspend while streaming.
