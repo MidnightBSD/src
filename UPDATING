@@ -1,6 +1,11 @@
 Updating Information for MidnightBSD users.
 
 20261220:
+	Add USB 3.2 SuperSpeedPlus support and update USB controller
+	identification, transfer recovery and resume handling.  Rebuild
+	and install the kernel, USB modules and world together, then reboot.
+	The USB speed table and xHCI driver structures have changed.
+
 	Update arcmsr(4) to 1.50.00.06 for additional Areca ARC-1224,
 	ARC-1883 and ARC-1886 controller IDs.  Rebuild the kernel or
 	arcmsr module and reboot.
