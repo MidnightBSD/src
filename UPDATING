@@ -1,6 +1,10 @@
 Updating Information for MidnightBSD users.
 
 20261220:
+	Rebuild and install video(4) and uvideo(4) together after the video
+	provider interface change.  On amd64, ftcam(4) supports Broadcom
+	1570 FaceTime HD cameras and requires separately supplied firmware.
+
 	mport 2.8.11
 
 	Add USB 3.2 SuperSpeedPlus support and update USB controller
