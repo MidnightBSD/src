@@ -4,6 +4,7 @@
 # User-driven targets:
 #  cdrom: Builds release CD-ROM media (disc1.iso)
 #  dvdrom: Builds release DVD-ROM media (dvd1.iso)
+#  liveiso: Builds a bootable Midnight Workspace image (live.iso)
 #  memstick: Builds memory stick image (memstick.img)
 #  mini-memstick: Builds minimal memory stick image (mini-memstick.img)
 #  ftp: Sets up FTP distribution area (ftp)
@@ -27,6 +28,8 @@
 #  NOPORTS:  if set, do not distribute ports tree
 #  NOSRC:    if set, do not distribute source tree
 #  WITH_DVD: if set, generate dvd1.iso
+#  WITH_LIVE: include live.iso in native amd64 releases
+#  LIVE_PYTHON_ABI: default Python ABI used by the blessed repository
 #  WITH_COMPRESSED_IMAGES: if set, compress installation images with xz(1)
 #		(uncompressed images are not removed)
 #  WITH_VMIMAGES: if set, build virtual machine images with the release
@@ -39,6 +42,7 @@
 WORLDDIR?=	${.CURDIR}/..
 PORTSDIR?=	/usr/mports
 MPORT_REPOSITORY?=	${PORTSDIR}/Packages/${TARGET_ARCH}/All
+LIVE_PYTHON_ABI?=	312
 DVD_PACKAGE_ROOTS?=	midnightbsd-desktop bash zsh sudo screen tmux nano vim rsync git
 
 .if !defined(TARGET) || empty(TARGET)
@@ -96,6 +100,10 @@ RELEASE_TARGETS+= dvdrom
 IMAGES+=	dvd1.iso
 . endif
 .endif
+.if defined(WITH_LIVE) && !empty(WITH_LIVE)
+RELEASE_TARGETS+= liveiso
+IMAGES+=	live.iso
+.endif
 .if exists(${.CURDIR}/${TARGET}/make-memstick.sh)
 RELEASE_TARGETS+= memstick.img
 RELEASE_TARGETS+= mini-memstick.img
@@ -112,7 +120,8 @@ CLEANFILES+=	${I}.xz
 .if defined(WITH_DVD) && !empty(WITH_DVD)
 CLEANFILES+=	pkg-stage
 .endif
-CLEANDIRS=	dist ftp disc1 bootonly dvd
+CLEANDIRS=	dist ftp disc1 bootonly dvd live-base live-build
+CLEANFILES+=	live.iso live-stage
 beforeclean:
 	chflags -R noschg .
 .include <bsd.obj.mk>
@@ -152,7 +161,7 @@ mports.txz:
 	    --exclude 'usr/mports/INDEX*' --exclude work usr/mports | \
 	    ${XZ_CMD} > ${.OBJDIR}/mports.txz
 
-disc1: packagesystem
+disc1 live-base: packagesystem
 # Install system
 	mkdir -p ${.TARGET}
 	cd ${WORLDDIR} && ${IMAKE} installworld installkernel distribution \
@@ -221,6 +230,32 @@ dvd: packagesystem
 	echo loader_menu_multi_user_prompt=\"Installer\" >> ${.TARGET}/boot/loader.conf
 	cp ${.CURDIR}/rc.local ${.TARGET}/etc
 	touch ${.TARGET}
+
+# Keep the live root independent of disc1 and dvd, including under -j.
+.PHONY: liveiso live.iso
+.if ${TARGET} == "amd64" && ${TARGET_ARCH} == "amd64" && \
+    ${MACHINE_ARCH} == "amd64" && (!defined(NOPKG) || empty(NOPKG))
+live-stage: live-base ${.CURDIR}/gui/live-stage.sh ${.CURDIR}/gui/live-rc
+	env ROOTDIR=${.OBJDIR}/live-base \
+	    MPORT_REPOSITORY=${MPORT_REPOSITORY:Q} \
+	    DVD_PACKAGE_ROOTS=${DVD_PACKAGE_ROOTS:Q} \
+	    LIVE_PYTHON_ABI=${LIVE_PYTHON_ABI:Q} \
+	    sh ${.CURDIR}/gui/live-stage.sh
+	touch ${.TARGET}
+
+live.iso: live-stage
+	${MAKE} -C ${.CURDIR}/gui install DESTDIR=${.OBJDIR}/live-base
+# mkisoimages.sh creates hybrid.img in its working directory.
+	mkdir -p live-build
+	cd live-build && sh ${.CURDIR}/amd64/mkisoimages.sh -b \
+	    ${VOLUME_LABEL}_LIVE ../${.TARGET} ../live-base ${XTRADIR}
+.else
+live.iso:
+	@echo "Live media requires a native amd64 build with packages enabled." >&2
+	@false
+.endif
+
+liveiso: live.iso
 
 release.iso: disc1.iso
 disc1.iso: disc1

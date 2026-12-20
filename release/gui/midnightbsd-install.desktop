@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Install MidnightBSD
+Comment=Install MidnightBSD on a GPT disk with ZFS
+Exec=/usr/local/sbin/midnightbsd-install
+Icon=/usr/local/libexec/midnightbsd-install/moon.svg
+Terminal=false
+Categories=System;

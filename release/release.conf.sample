@@ -47,6 +47,10 @@ PORTBRANCH="master"
 #NOSRC=
 #WITH_DVD=
 
+## Optional native amd64 Midnight Workspace live ISO. See gui/README.md.
+#WITH_LIVE=yes
+#LIVE_PYTHON_ABI=312
+
 ## Set the directory containing index.db and package bundles from one blessed
 ## Magus run. The default is /usr/mports/Packages/${TARGET_ARCH}/All.
 #MPORT_REPOSITORY="/usr/mports/Packages/amd64/All"
