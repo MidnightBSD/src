@@ -17,6 +17,9 @@ Updating Information for MidnightBSD users.
 	back to MSI or INTx when MSI-X resources are unavailable.  Rebuild
 	the kernel or affected storage modules and reboot.
 
+	mpi3mr(4) now supports Broadcom SAS5116 supervisor and
+	non-supervisor functions.  Rebuild the mpi3mr module and reboot.
+
 20261219:
 	mport 2.8.10
 

@@ -398,7 +398,8 @@ int mpi3mr_submit_io(struct mpi3mr_softc *sc,
 	U8 *req_entry;
 	U16 req_sz = sc->facts.op_req_sz;
 	struct mpi3mr_irq_context *irq_ctx;
-	
+	struct mpi3mr_op_reply_queue *op_reply_q;
+
 	mtx_lock_spin(&op_req_q->q_lock);
 
 	pi = op_req_q->pi;
@@ -415,6 +416,15 @@ int mpi3mr_submit_io(struct mpi3mr_softc *sc,
 		}
 	}
 
+	/* Reserve two batches of completions if firmware requires it. */
+	op_reply_q = &sc->op_reply_q[op_req_q->reply_qid - 1];
+	if (sc->facts.max_req_limit &&
+	    mpi3mr_atomic_read(&op_reply_q->pend_ios) >
+	    op_reply_q->num_replies - 2 * MPI3MR_THRESHOLD_REPLY_COUNT) {
+		retval = EAGAIN;
+		goto out;
+	}
+
 	req_entry = (U8 *)op_req_q->q_base + (pi * req_sz);
 	memset(req_entry, 0, req_sz);
 	memcpy(req_entry, req, MPI3MR_AREQ_FRAME_SZ);
@@ -422,7 +432,7 @@ int mpi3mr_submit_io(struct mpi3mr_softc *sc,
 		pi = 0;
 	op_req_q->pi = pi;
 
-	mpi3mr_atomic_inc(&sc->op_reply_q[op_req_q->reply_qid - 1].pend_ios);
+	mpi3mr_atomic_inc(&op_reply_q->pend_ios);
 
 	mpi3mr_regwrite(sc, MPI3_SYSIF_OPER_REQ_Q_N_PI_OFFSET(op_req_q->qid), op_req_q->pi);
 	if (sc->mpi3mr_debug & MPI3MR_TRACE) {
@@ -589,7 +599,9 @@ static int mpi3mr_create_op_reply_queue(struct mpi3mr_softc *sc, U16 qid)
 	}
 
 	op_reply_q->ci = 0;
-	if (pci_get_revid(sc->mpi3mr_dev) == SAS4116_CHIP_REV_A0)
+	if (pci_get_device(sc->mpi3mr_dev) != MPI3_MFGPAGE_DEVID_SAS4116)
+		op_reply_q->num_replies = MPI3MR_OP_REP_Q_QD_SAS5116;
+	else if (pci_get_revid(sc->mpi3mr_dev) == SAS4116_CHIP_REV_A0)
 		op_reply_q->num_replies = MPI3MR_OP_REP_Q_QD_A0;
 	else
 		op_reply_q->num_replies = MPI3MR_OP_REP_Q_QD;
@@ -720,7 +732,8 @@ out:
  *
  * Return:  0 on success, non-zero on failure.
  */
-static int mpi3mr_create_op_req_queue(struct mpi3mr_softc *sc, U16 req_qid, U8 reply_qid)
+static int
+mpi3mr_create_op_req_queue(struct mpi3mr_softc *sc, U16 req_qid, U16 reply_qid)
 {
 	Mpi3CreateRequestQueueRequest_t create_req;
 	struct mpi3mr_op_req_queue *op_req_q;
@@ -1609,6 +1622,8 @@ static int mpi3mr_process_factsdata(struct mpi3mr_softc *sc,
 	memset(&sc->facts, 0, sizeof(sc->facts));
 
 	facts_flags = le32toh(facts_data->Flags);
+	sc->facts.max_req_limit = (facts_flags &
+	    MPI3_IOCFACTS_FLAGS_MAX_REQ_PER_REPLY_QUEUE_LIMIT) != 0;
 	sc->facts.op_req_sz = req_sz;
 	sc->op_reply_sz = 1 << ((ioc_config &
                                   MPI3_SYSIF_IOC_CONFIG_OPER_RPY_ENT_SZ) >>
@@ -3154,7 +3169,7 @@ static int mpi3mr_timestamp_sync(struct mpi3mr_softc *sc)
 	sc->init_cmds.state = MPI3MR_CMD_PENDING;
 	sc->init_cmds.is_waiting = 1;
 	sc->init_cmds.callback = NULL;
-	iou_ctrl.HostTag = htole64(MPI3MR_HOSTTAG_INITCMDS);
+	iou_ctrl.HostTag = htole16(MPI3MR_HOSTTAG_INITCMDS);
 	iou_ctrl.Function = MPI3_FUNCTION_IO_UNIT_CONTROL;
 	iou_ctrl.Operation = MPI3_CTRL_OP_UPDATE_TIMESTAMP;
 	getmicrotime(&current_time);
@@ -3225,7 +3240,9 @@ mpi3mr_timestamp_thread(void *arg)
 			pause("mpi3mr_timestamp_thread", hz / 5);
 		}
 
-		if (elapsed_time++ >= sc->ts_update_interval * 60) {
+		if ((sc->facts.ioc_capabilities &
+		    MPI3_IOCFACTS_CAPABILITY_NON_SUPERVISOR_IOC) == 0 &&
+		    elapsed_time++ >= sc->ts_update_interval * 60ULL) {
 			mpi3mr_timestamp_sync(sc);
 			elapsed_time = 0;
 		}
