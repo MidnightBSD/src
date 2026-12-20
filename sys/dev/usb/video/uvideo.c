@@ -159,9 +159,6 @@ static int	uvideo_hw_enum_frameintervals(device_t,
 		    struct video_frmivalenum *);
 static int	uvideo_hw_get_parm(device_t, struct video_fract *);
 static int	uvideo_hw_set_parm(device_t, struct video_fract *);
-static int	uvideo_hw_enum_input(device_t, uint32_t, struct video_input *);
-static int	uvideo_hw_get_input(device_t, uint32_t *);
-static int	uvideo_hw_set_input(device_t, uint32_t);
 static int	uvideo_hw_query_control(device_t, struct video_control_desc *);
 static int	uvideo_hw_get_control(device_t, struct video_control *);
 static int	uvideo_hw_set_control(device_t, const struct video_control *);
@@ -611,9 +608,6 @@ static device_method_t uvideo_methods[] = {
 	DEVMETHOD(video_enum_frameintervals, uvideo_hw_enum_frameintervals),
 	DEVMETHOD(video_get_parm, uvideo_hw_get_parm),
 	DEVMETHOD(video_set_parm, uvideo_hw_set_parm),
-	DEVMETHOD(video_enum_input, uvideo_hw_enum_input),
-	DEVMETHOD(video_get_input, uvideo_hw_get_input),
-	DEVMETHOD(video_set_input, uvideo_hw_set_input),
 	DEVMETHOD(video_query_control, uvideo_hw_query_control),
 	DEVMETHOD(video_get_control, uvideo_hw_get_control),
 	DEVMETHOD(video_set_control, uvideo_hw_set_control),
@@ -2481,11 +2475,7 @@ uvideo_isoc_decode(struct uvideo_softc *sc, struct usb_page_cache *pc,
 		if (!fb->error) {
 			uvideo_frame_done(sc);
 		} else {
-			struct video_buf *vb;
-
-			vb = video_buf_acquire(sc->sc_vd);
-			if (vb != NULL)
-				video_buf_error(vb);
+			video_frame_drop(sc->sc_vd);
 		}
 
 		fb->sample = 0;
@@ -2641,11 +2631,7 @@ uvideo_vs_decode_stream_header(struct uvideo_softc *sc, uint8_t *frame,
 		if (!fb->error) {
 			uvideo_frame_done(sc);
 		} else {
-			struct video_buf *vb;
-
-			vb = video_buf_acquire(sc->sc_vd);
-			if (vb != NULL)
-				video_buf_error(vb);
+			video_frame_drop(sc->sc_vd);
 		}
 
 		fb->sample = 0;
@@ -2690,18 +2676,10 @@ uvideo_vs_decode_stream_header_isight(struct uvideo_softc *sc,
 static void
 uvideo_frame_done(struct uvideo_softc *sc)
 {
-	struct video_buf *vb;
 
-	vb = video_buf_acquire(sc->sc_vd);
-	if (vb == NULL)
-		return;
-
-	if (video_buf_write(vb, 0, sc->sc_frame_buffer.buf,
-	    sc->sc_frame_buffer.offset) != 0) {
-		video_buf_error(vb);
-		return;
-	}
-	video_buf_done(vb, sc->sc_frame_buffer.offset, sc->sc_sequence++);
+	if (video_frame_put(sc->sc_vd, sc->sc_frame_buffer.buf,
+	    sc->sc_frame_buffer.offset, sc->sc_sequence) == 0)
+		sc->sc_sequence++;
 }
 
 static int
@@ -2753,22 +2731,14 @@ uvideo_hw_enum_format(device_t dev, uint32_t index, struct video_format *fmt)
 	switch (fmtgrp->format->bDescriptorSubtype) {
 	case UDESCSUB_VS_FORMAT_MJPEG:
 		fmt->flags = V4L2_FMT_FLAG_COMPRESSED;
-		strlcpy(fmt->description, "Motion-JPEG",
-		    sizeof(fmt->description));
 		break;
 	case UDESCSUB_VS_FORMAT_H264:
 	case UDESCSUB_VS_FORMAT_H264_SIMULCAST:
 		fmt->flags = V4L2_FMT_FLAG_COMPRESSED;
-		strlcpy(fmt->description, "H.264",
-		    sizeof(fmt->description));
 		break;
 	case UDESCSUB_VS_FORMAT_FRAME_BASED:
 		if (fmtgrp->format->u.fb.bVariableSize)
 			fmt->flags = V4L2_FMT_FLAG_COMPRESSED;
-		break;
-	default:
-		strlcpy(fmt->description, "YUV",
-		    sizeof(fmt->description));
 		break;
 	}
 
@@ -3043,38 +3013,6 @@ uvideo_hw_set_parm(device_t dev, struct video_fract *fract)
 	fract->numerator = UGETDW(sc->sc_desc_probe.dwFrameInterval);
 	fract->denominator = 10000000;
 
-	return (0);
-}
-
-static int
-uvideo_hw_enum_input(device_t dev, uint32_t index, struct video_input *inp)
-{
-
-	if (index != 0)
-		return (EINVAL);
-
-	bzero(inp, sizeof(*inp));
-	inp->index = 0;
-	strlcpy(inp->name, "Camera Terminal", sizeof(inp->name));
-	inp->type = VIDEO_INPUT_TYPE_CAMERA;
-
-	return (0);
-}
-
-static int
-uvideo_hw_get_input(device_t dev, uint32_t *index)
-{
-
-	*index = 0;
-	return (0);
-}
-
-static int
-uvideo_hw_set_input(device_t dev, uint32_t index)
-{
-
-	if (index != 0)
-		return (EINVAL);
 	return (0);
 }
 
