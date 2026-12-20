@@ -1963,6 +1963,122 @@ ATF_TC_CLEANUP(failed_delete_rolls_back, tc)
 }
 
 /*
+ * A file that moved to another package, installed or updated first, is
+ * registered to both.  Deleting the old owner must leave it for the new one,
+ * unless the force flag is set.
+ */
+static int
+count_other_assets(mportInstance *mport)
+{
+	int count = -1;
+
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_count(mport->db, &count, "SELECT COUNT(*) FROM assets WHERE pkg='otherpkg'"));
+
+	return count;
+}
+
+static void
+register_file_to_other_package(mportInstance *mport)
+{
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_do(mport->db,
+		"INSERT INTO packages (pkg, version, origin, prefix, lang, os_release) VALUES "
+		"('otherpkg', '1.0', 'misc/otherpkg', %Q, '', '1.0')",
+		PKG_PREFIX));
+	ATF_REQUIRE_EQ(MPORT_OK,
+	    mport_db_do(mport->db,
+		"INSERT INTO assets (pkg, type, data, checksum, owner, grp, mode) "
+		"SELECT 'otherpkg', type, data, checksum, owner, grp, mode FROM assets "
+		"WHERE pkg=%Q AND type=%d AND data LIKE %Q",
+		PKG_NAME, ASSET_FILE, "%" PKG_FILE_REL));
+	ATF_REQUIRE_EQ(1, count_other_assets(mport));
+}
+
+ATF_TC_WITH_CLEANUP(delete_keeps_file_owned_by_other_package);
+ATF_TC_HEAD(delete_keeps_file_owned_by_other_package, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(
+	    tc, "descr", "a delete leaves a file that another installed package also owns");
+}
+ATF_TC_BODY(delete_keeps_file_owned_by_other_package, tc)
+{
+	mportInstance *mport;
+	mportPackageMeta **installed = NULL;
+	const char *pkgfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkgfile = create_test_package(mport);
+
+	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	ATF_REQUIRE_EQ(0, access(test_path(PKG_FILE_ABS), F_OK));
+	register_file_to_other_package(mport);
+
+	ATF_REQUIRE_EQ(
+	    MPORT_OK, mport_pkgmeta_search_master(mport, &installed, "pkg=%Q", PKG_NAME));
+	ATF_REQUIRE(installed != NULL && installed[0] != NULL);
+	ATF_REQUIRE_MSG(
+	    mport_delete_primative(mport, installed[0], 1) == MPORT_OK, "%s", mport_err_string());
+
+	ATF_REQUIRE_EQ(0, access(test_path(PKG_FILE_ABS), F_OK));
+	ATF_REQUIRE_EQ(1, count_other_assets(mport));
+
+	mport_pkgmeta_vec_free(installed);
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(delete_keeps_file_owned_by_other_package, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
+ATF_TC_WITH_CLEANUP(forced_delete_removes_file_owned_by_other_package);
+ATF_TC_HEAD(forced_delete_removes_file_owned_by_other_package, tc)
+{
+	atf_tc_set_md_var(tc, "require.user", "root");
+	atf_tc_set_md_var(tc, "descr",
+	    "with the force flag a delete removes every file it lists, shared or not");
+}
+ATF_TC_BODY(forced_delete_removes_file_owned_by_other_package, tc)
+{
+	mportInstance *mport;
+	mportPackageMeta **installed = NULL;
+	const char *pkgfile;
+
+	(void)tc;
+
+	mport = create_test_instance();
+	pkgfile = create_test_package(mport);
+
+	ATF_REQUIRE_MSG(mport_install_primative(mport, pkgfile, NULL, MPORT_EXPLICIT) == MPORT_OK,
+	    "%s", mport_err_string());
+	register_file_to_other_package(mport);
+
+	ATF_REQUIRE_EQ(
+	    MPORT_OK, mport_pkgmeta_search_master(mport, &installed, "pkg=%Q", PKG_NAME));
+	ATF_REQUIRE(installed != NULL && installed[0] != NULL);
+	mport->force = 1;
+	ATF_REQUIRE_MSG(
+	    mport_delete_primative(mport, installed[0], 1) == MPORT_OK, "%s", mport_err_string());
+
+	ATF_REQUIRE(access(test_path(PKG_FILE_ABS), F_OK) != 0);
+
+	mport_pkgmeta_vec_free(installed);
+	mport_instance_free(mport);
+}
+ATF_TC_CLEANUP(forced_delete_removes_file_owned_by_other_package, tc)
+{
+	(void)tc;
+
+	cleanup_test_root();
+}
+
+/*
  * A schema upgrade that fails part way must leave the registry at the version
  * it started from with none of the earlier steps applied, and must leave the
  * connection usable so a retry can succeed.
@@ -2646,6 +2762,8 @@ ATF_TP_ADD_TCS(tp)
 	ATF_TP_ADD_TC(tp, old_release_dependency_without_shlibs_is_accepted);
 	ATF_TP_ADD_TC(tp, old_release_dependency_with_superseded_libraries_is_accepted);
 	ATF_TP_ADD_TC(tp, failed_delete_rolls_back);
+	ATF_TP_ADD_TC(tp, delete_keeps_file_owned_by_other_package);
+	ATF_TP_ADD_TC(tp, forced_delete_removes_file_owned_by_other_package);
 	ATF_TP_ADD_TC(tp, failed_schema_upgrade_rolls_back);
 	ATF_TP_ADD_TC(tp, failed_update_returns_error);
 	ATF_TP_ADD_TC(tp, update_upgrades_installed_package);
