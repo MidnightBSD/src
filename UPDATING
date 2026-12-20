@@ -1,6 +1,10 @@
 Updating Information for MidnightBSD users.
 
 20261220:
+	Update arcmsr(4) to 1.50.00.06 for additional Areca ARC-1224,
+	ARC-1883 and ARC-1886 controller IDs.  Rebuild the kernel or
+	arcmsr module and reboot.
+
 	Rebuild kernel and world together for sndctl(8), PCM equalizer
 	controls and sound device notifications.  Merge /etc/devd/mixer.conf
 	for hotplug restore.  The mixer service migrates numbered HDA and USB
