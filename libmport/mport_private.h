@@ -58,7 +58,7 @@ struct ohash { };
 #define MPORT_BUNDLE_VERSION 6
 #define MPORT_BUNDLE_VERSION_STR "6"
 #define MPORT_BUNDLE_CONFIG_VERSION 7
-#define MPORT_VERSION "2.8.10"
+#define MPORT_VERSION "2.8.11"
 
 #define MPORT_SETTING_MIRROR_REGION "mirror_region"
 #define MPORT_SETTING_TARGET_OS "target_os"
