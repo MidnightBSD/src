@@ -84,16 +84,21 @@ struct mpi3mr_ident {
 	uint16_t	device;
 	uint16_t	subvendor;
 	uint16_t	subdevice;
-	u_int		flags;
 	const char	*desc;
 } mpi3mr_identifiers[] = {
 	{ MPI3_MFGPAGE_VENDORID_BROADCOM, MPI3_MFGPAGE_DEVID_SAS4116,
-	    0xffff, 0xffff, 0, "Broadcom MPIMR 3.0 controller" },
+	    0xffff, 0xffff, "Broadcom SAS4116 MPIMR 3.0 controller" },
+	{ MPI3_MFGPAGE_VENDORID_BROADCOM, MPI3_MFGPAGE_DEVID_SAS5116_MPI,
+	    0xffff, 0xffff,
+	    "Broadcom SAS5116 MPIMR 3.0 controller (Supervisor)" },
+	{ MPI3_MFGPAGE_VENDORID_BROADCOM, MPI3_MFGPAGE_DEVID_SAS5116_MPI_NS,
+	    0xffff, 0xffff,
+	    "Broadcom SAS5116 MPIMR 3.0 controller (Non-Supervisor)" },
 	{ 0 }
 };
 
 DRIVER_MODULE(mpi3mr, pci, mpi3mr_pci_driver, 0, 0);
-MODULE_PNP_INFO("U16:vendor;U16:device;U16:subvendor;U16:subdevice;D:#", pci,
+MODULE_PNP_INFO("U16:vendor;U16:device;V16:subvendor;V16:subdevice;D:#", pci,
     mpi3mr, mpi3mr_identifiers, nitems(mpi3mr_identifiers) - 1);
 
 MODULE_DEPEND(mpi3mr, cam, 1, 1, 1);

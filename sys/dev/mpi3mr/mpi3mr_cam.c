@@ -949,7 +949,8 @@ mpi3mr_action_scsiio(struct mpi3mr_cam_softc *cam_sc, union ccb *ccb)
 	struct mpi3mr_softc *sc;
 	struct mpi3mr_target *targ;
 	struct mpi3mr_cmd *cm;
-	uint8_t scsi_opcode, queue_idx;
+	uint8_t scsi_opcode;
+	uint16_t queue_idx;
 	uint32_t mpi_control;
 
 	sc = cam_sc->sc;
