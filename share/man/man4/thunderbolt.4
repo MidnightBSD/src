@@ -1,0 +1,58 @@
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.\" Copyright (c) 2025 Alexander Ziaee
+.\" Copyright (c) 2026 The FreeBSD Foundation
+.\"
+.\" Portions of this software were developed by Aymeric Wibo
+.\" <obiwac@freebsd.org> under sponsorship from the FreeBSD Foundation.
+.\"
+.Dd December 20, 2026
+.Dt THUNDERBOLT 4
+.Os
+.Sh NAME
+.Nm thunderbolt ,
+.Nm tb
+.Nd experimental USB4 Native Host Interface power management
+.Sh SYNOPSIS
+To load the module manually on amd64:
+.Bd -literal -offset indent
+kldload tb
+.Ed
+.Sh DESCRIPTION
+The
+.Nm
+driver provides experimental power management for the USB4 Native Host
+Interface (NHI).
+An NHI left active by firmware can prevent some systems from reaching
+deep S0ix idle states.
+The module is not loaded automatically.
+.Pp
+During system suspend, the driver checks for active descriptor rings,
+resets an idle interface, and requests sleep from the host router.
+It disables PCIe, USB 3 and DisplayPort wake events on that router.
+The driver uses ring zero only during the suspend operation.
+The platform firmware handles wakeup.
+.Sh HARDWARE
+The driver matches generic USB4 PCI controllers with class 0x0c,
+subclass 0x03 and programming interface 0x40.
+It accepts NHI versions 1.0 and 2.0.
+.Sh SEE ALSO
+.Xr pci 4 ,
+.Xr xhci 4 ,
+.Xr kldload 8 ,
+.Xr kldunload 8
+.Sh HISTORY
+The
+.Nm
+driver is derived from the
+.Fx
+USB4 driver.
+.Sh CAVEATS
+This module does not provide Thunderbolt or USB4 device connectivity,
+configure tunnels, or restore connections after resume.
+Resetting the host router can disrupt devices configured by firmware.
+Use the module only on test systems without dependent peripherals.
+An active ring, a reset timeout, or an unexpected router response
+can prevent system suspend.
+If the controller fails to stop DMA, the driver refuses to unload.
