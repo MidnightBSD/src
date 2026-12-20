@@ -74,6 +74,8 @@ nvme_ns_ioctl(struct cdev *cdev, u_long cmd, caddr_t arg, int flag,
 	switch (cmd) {
 	case NVME_IO_TEST:
 	case NVME_BIO_TEST:
+		if (ns->data.nsze == 0)
+			return (ENXIO);
 		nvme_ns_test(ns, cmd, arg);
 		break;
 	case NVME_PASSTHROUGH_CMD:
@@ -179,14 +181,8 @@ nvme_ns_get_max_io_xfer_size(struct nvme_namespace *ns)
 uint32_t
 nvme_ns_get_sector_size(struct nvme_namespace *ns)
 {
-	uint8_t flbas_fmt, lbads;
 
-	flbas_fmt = (ns->data.flbas >> NVME_NS_DATA_FLBAS_FORMAT_SHIFT) &
-		NVME_NS_DATA_FLBAS_FORMAT_MASK;
-	lbads = (ns->data.lbaf[flbas_fmt] >> NVME_NS_DATA_LBAF_LBADS_SHIFT) &
-		NVME_NS_DATA_LBAF_LBADS_MASK;
-
-	return (1 << lbads);
+	return (ns->sector_size);
 }
 
 uint64_t
@@ -453,6 +449,9 @@ nvme_ns_bio_process(struct nvme_namespace *ns, struct bio *bp,
 	uint32_t		num_bios;
 	int			err;
 
+	/* A reset may have invalidated a previously attached namespace. */
+	if (ns->data.nsze == 0)
+		return (ENXIO);
 	bp->bio_driver1 = cb_fn;
 
 	if (ns->boundary > 0 &&
@@ -514,6 +513,7 @@ nvme_ns_construct(struct nvme_namespace *ns, uint32_t id,
 	struct nvme_completion_poll_status	status;
 	int                                     res;
 	int					unit;
+	uint32_t				ms, sector_size;
 	uint8_t					flbas_fmt;
 	uint8_t					vwc_present;
 
@@ -552,17 +552,26 @@ nvme_ns_construct(struct nvme_namespace *ns, uint32_t id,
 	if (ns->data.nsze == 0)
 		return (ENXIO);
 
-	flbas_fmt = (ns->data.flbas >> NVME_NS_DATA_FLBAS_FORMAT_SHIFT) &
-		NVME_NS_DATA_FLBAS_FORMAT_MASK;
-	/*
-	 * Note: format is a 0-based value, so > is appropriate here,
-	 *  not >=.
-	 */
-	if (flbas_fmt > ns->data.nlbaf) {
-		printf("lba format %d exceeds number supported (%d)\n",
-		    flbas_fmt, ns->data.nlbaf + 1);
+	flbas_fmt = nvme_ns_data_format_index(&ns->data);
+	sector_size = nvme_ns_data_sector_size(&ns->data);
+	if (sector_size == 0 || sector_size > ctrlr->max_xfer_size) {
+		nvme_printf(ctrlr, "nsid %u invalid LBA format %u\n",
+		    id, flbas_fmt);
 		return (ENXIO);
 	}
+	ms = NVMEV(NVME_NS_DATA_LBAF_MS, ns->data.lbaf[flbas_fmt]);
+	if (ms != 0) {
+		nvme_printf(ctrlr,
+		    "nsid %u LBA format %u has %u-byte metadata, unsupported\n",
+		    id, flbas_fmt, ms);
+		return (ENXIO);
+	}
+
+	/*
+	 * Identify overwrites ns->data during reset.  Only publish a
+	 * validated sector size to I/O paths that use it as a divisor.
+	 */
+	ns->sector_size = sector_size;
 
 	/*
 	 * Older Intel devices advertise in vendor specific space an alignment

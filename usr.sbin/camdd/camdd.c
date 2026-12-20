@@ -1394,7 +1394,6 @@ camdd_probe_pass_nvme(struct cam_device *cam_dev, union ccb *ccb,
 	struct nvme_command *nc = NULL;
 	struct nvme_namespace_data nsdata;
 	uint32_t nsid = cam_dev->target_lun & UINT32_MAX;
-	uint8_t format = 0, lbads = 0;
 	int retval = -1;
 
 	if (ccb == NULL) {
@@ -1439,12 +1438,14 @@ camdd_probe_pass_nvme(struct cam_device *cam_dev, union ccb *ccb,
 		goto bailout;
 	}
 
+	nvme_namespace_data_swapbytes(&nsdata);
+	*block_len = nvme_ns_data_sector_size(&nsdata);
+	if (*block_len == 0 || NVMEV(NVME_NS_DATA_LBAF_MS,
+	    nsdata.lbaf[nvme_ns_data_format_index(&nsdata)]) != 0) {
+		warnx("invalid or unsupported NVMe LBA format");
+		goto bailout;
+	}
 	*maxsector = nsdata.nsze;
-	/* The LBA Data Size (LBADS) is reported as a power of 2 */
-	format = nsdata.flbas & NVME_NS_DATA_FLBAS_FORMAT_MASK;
-	lbads = (nsdata.lbaf[format] >> NVME_NS_DATA_LBAF_LBADS_SHIFT) &
-	    NVME_NS_DATA_LBAF_LBADS_MASK;
-	*block_len = 1 << lbads;
 
 	retval = 0;
 

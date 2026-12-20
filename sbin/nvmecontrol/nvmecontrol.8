@@ -33,7 +33,7 @@
 .\"
 .\" Author: Jim Harris <jimharris@FreeBSD.org>
 .\"
-.Dd December 19, 2020
+.Dd December 20, 2026
 .Dt NVMECONTROL 8
 .Os
 .Sh NAME
@@ -152,12 +152,12 @@
 .Aq Ar device-id
 .Nm
 .Ic format
+.Op Fl n
 .Op Fl f Ar fmt
 .Op Fl m Ar mset
-.Op Fl o Ar pi
+.Op Fl p Ar pi
 .Op Fl l Ar pil
-.Op Fl E
-.Op Fl C
+.Op Fl E | Fl C | Fl s Ar ses
 .Aq Ar device-id | Ar namespace-id
 .Nm
 .Ic sanitize
@@ -389,26 +389,32 @@ Print reservation status in hex.
 Use Extended Data Structure.
 .El
 .Ss format
-Format either specified namespace, or all namespaces of specified controller,
-using specified parameters:
-.Ar fmt
-LBA Format,
-.Ar mset
-Metadata Settings,
-.Ar pi
-Protection Information,
-.Ar pil
-Protection Information Location.
-When formatting specific namespace, existing values are used as defaults.
-When formatting all namespaces, all parameters should be specified.
-Some controllers may not support formatting or erasing specific or all
-namespaces.
-Option
-.Fl E
-enables User Data Erase during format.
-Option
-.Fl C
-enables Cryptographic Erase during format.
+Format one namespace or all namespaces on a controller.
+Formatting can destroy all data on the selected media.
+.Bl -tag -width 10n
+.It Fl n , Fl Fl dry-run
+Print the resolved Format NVM command without submitting it.
+Identify commands are still issued to validate the parameters.
+.It Fl f Ar fmt
+Select the LBA format index (0 through 63).
+.It Fl m Ar mset
+Use a separate metadata buffer (0) or an extended LBA (1).
+.It Fl p Ar pi
+Select the protection information type (1 through 3) or disable it (0).
+.It Fl l Ar pil
+Place protection information at the end (0) or start (1) of the metadata.
+.It Fl E
+Request User Data Erase.
+.It Fl C
+Request Cryptographic Erase.
+.It Fl s Ar ses
+Select no secure erase (0), User Data Erase (1), or Cryptographic Erase (2).
+.El
+.Pp
+When formatting one namespace, omitted format parameters default to its
+current settings.
+When formatting all namespaces, omitted parameters default to zero.
+Some controllers only support formatting or erasing all namespaces.
 .Ss sanitize
 Sanitize NVM subsystem of specified controller,
 using specified parameters:

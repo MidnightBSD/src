@@ -418,6 +418,8 @@
 #define NVME_NS_DATA_FLBAS_FORMAT_MASK			(0xF)
 #define NVME_NS_DATA_FLBAS_EXTENDED_SHIFT		(4)
 #define NVME_NS_DATA_FLBAS_EXTENDED_MASK		(0x1)
+#define NVME_NS_DATA_FLBAS_FORMAT_MSB_SHIFT		(5)
+#define NVME_NS_DATA_FLBAS_FORMAT_MSB_MASK		(0x3)
 
 /** metadata capabilities */
 /* metadata can be transferred as part of data prp list */
@@ -1306,9 +1308,7 @@ struct nvme_namespace_data {
 	uint8_t			eui64[8];
 
 	/** lba format support */
-	uint32_t		lbaf[16];
-
-	uint8_t			reserved7[192];
+	uint32_t		lbaf[64];
 
 	uint8_t			vendor_specific[3712];
 } __packed __aligned(4);
@@ -1791,6 +1791,45 @@ extern int nvme_use_nvd;
 
 #endif /* _KERNEL */
 
+static inline uint8_t
+nvme_ns_data_format_index(const struct nvme_namespace_data *nsdata)
+{
+	uint8_t fmt;
+
+	fmt = NVMEV(NVME_NS_DATA_FLBAS_FORMAT, nsdata->flbas);
+	/* FIDXU is reserved for up to 16 formats.  NLBAF is zero-based. */
+	if (nsdata->nlbaf >= 16)
+		fmt |= NVMEV(NVME_NS_DATA_FLBAS_FORMAT_MSB, nsdata->flbas) << 4;
+	return (fmt);
+}
+
+/* Return zero for an invalid or unrepresentable logical block size. */
+static inline uint32_t
+nvme_ns_data_sector_size(const struct nvme_namespace_data *nsdata)
+{
+	uint8_t fmt, lbads;
+
+	fmt = nvme_ns_data_format_index(nsdata);
+	if (nsdata->nlbaf >= nitems(nsdata->lbaf) || fmt > nsdata->nlbaf)
+		return (0);
+	lbads = NVMEV(NVME_NS_DATA_LBAF_LBADS, nsdata->lbaf[fmt]);
+	if (lbads < 9 || lbads >= 32)
+		return (0);
+	return (1U << lbads);
+}
+
+static inline void
+nvme_admin_format_cmd(struct nvme_command *cmd, uint32_t nsid,
+    int ses, int pil, int pi, int mset, int lbaf)
+{
+
+	cmd->opc = NVME_OPC_FORMAT_NVM;
+	cmd->nsid = htole32(nsid);
+	cmd->cdw10 = htole32(((lbaf & 0x30) << 8) | ((ses & 0x7) << 9) |
+	    ((pil & 0x1) << 8) | ((pi & 0x7) << 5) | ((mset & 0x1) << 4) |
+	    (lbaf & 0x0f));
+}
+
 /* Endianess conversion functions for NVMe structs */
 static inline
 void	nvme_completion_swapbytes(struct nvme_completion *s __unused)
@@ -1895,7 +1934,7 @@ void	nvme_namespace_data_swapbytes(struct nvme_namespace_data *s __unused)
 	s->anagrpid = le32toh(s->anagrpid);
 	s->nvmsetid = le16toh(s->nvmsetid);
 	s->endgid = le16toh(s->endgid);
-	for (i = 0; i < 16; i++)
+	for (i = 0; i < 64; i++)
 		s->lbaf[i] = le32toh(s->lbaf[i]);
 #endif
 }

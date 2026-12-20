@@ -42,7 +42,6 @@
 
 #include "nvmecontrol.h"
 
-#define NONE 0xffffffffu
 #define SES_NONE 0
 #define SES_USER 1
 #define SES_CRYPTO 2
@@ -52,24 +51,16 @@
 static cmd_fn_t format;
 
 static struct options {
-	uint32_t	lbaf;
-	uint32_t	ms;
-	uint32_t	pi;
-	uint32_t	pil;
-	uint32_t	ses;
+	const char	*lbaf;
+	const char	*ms;
+	const char	*pi;
+	const char	*pil;
+	const char	*ses;
 	bool		Eflag;
 	bool		Cflag;
+	bool		dry_run;
 	const char	*dev;
-} opt = {
-	.lbaf = NONE,
-	.ms = NONE,
-	.pi = NONE,
-	.pil = NONE,
-	.ses = SES_NONE,
-	.Eflag = false,
-	.Cflag = false,
-	.dev = NULL,
-};
+} opt;
 
 static const struct opts format_opts[] = {
 #define OPT(l, s, t, opt, addr, desc) { l, s, t, &opt.addr, desc }
@@ -77,15 +68,17 @@ static const struct opts format_opts[] = {
 	    "Cryptographic erase"),
 	OPT("erase", 'E', arg_none, opt, Eflag,
 	    "User data erase"),
-	OPT("lbaf", 'f', arg_uint32, opt, lbaf,
+	OPT("dry-run", 'n', arg_none, opt, dry_run,
+	    "Print the Format NVM command without submitting it"),
+	OPT("lbaf", 'f', arg_string, opt, lbaf,
 	    "LBA Format to apply to the media"),
-	OPT("ms", 'm', arg_uint32, opt, ms,
+	OPT("ms", 'm', arg_string, opt, ms,
 	    "Metadata settings"),
-	OPT("pi", 'p', arg_uint32, opt, pi,
+	OPT("pi", 'p', arg_string, opt, pi,
 	    "Protective information"),
-	OPT("pil", 'l', arg_uint32, opt, pil,
+	OPT("pil", 'l', arg_string, opt, pil,
 	    "Protective information location"),
-	OPT("ses", 's', arg_uint32, opt, ses,
+	OPT("ses", 's', arg_string, opt, ses,
 	    "Secure erase settings"),
 	{ NULL, 0, arg_none, NULL, NULL }
 };
@@ -109,6 +102,21 @@ CMD_COMMAND(format_cmd);
 
 /* End of tables for command line parsing */
 
+/* Distinguish an omitted field from invalid input, including UINT32_MAX. */
+static int
+format_value(const char *arg, const char *name, unsigned int max)
+{
+	char *end;
+	unsigned long value;
+
+	if (arg == NULL)
+		return (-1);
+	value = strtoul(arg, &end, 0);
+	if (!isdigit((unsigned char)*arg) || *end != '\0' || value > max)
+		errx(EX_USAGE, "%s must be between 0 and %u", name, max);
+	return (value);
+}
+
 static void
 format(const struct cmd *f, int argc, char *argv[])
 {
@@ -123,25 +131,29 @@ format(const struct cmd *f, int argc, char *argv[])
 	if (arg_parse(argc, argv, f))
 		return;
 
-	if ((int)opt.Eflag + opt.Cflag + (opt.ses != SES_NONE) > 1) {
+	if (optind != argc)
+		arg_help(argc, argv, f);
+	if ((int)opt.Eflag + opt.Cflag + (opt.ses != NULL) > 1) {
 		fprintf(stderr,
 		    "Only one of -E, -C or -s may be specified\n");
 		arg_help(argc, argv, f);
 	}
 
 	target = opt.dev;
-	lbaf = opt.lbaf;
-	ms = opt.ms;
-	pi = opt.pi;
-	pil = opt.pil;
+	lbaf = format_value(opt.lbaf, "LBA format", nitems(nsd.lbaf) - 1);
+	ms = format_value(opt.ms, "metadata setting", 1);
+	pi = format_value(opt.pi, "protection information type", 3);
+	pil = format_value(opt.pil, "protection information location", 1);
 	if (opt.Eflag)
 		ses = SES_USER;
 	else if (opt.Cflag)
 		ses = SES_CRYPTO;
+	else if (opt.ses != NULL)
+		ses = format_value(opt.ses, "secure erase setting", SES_CRYPTO);
 	else
-		ses = opt.ses;
+		ses = SES_NONE;
 
-	open_dev(target, &fd, 1, 1);
+	open_dev(target, &fd, !opt.dry_run, 1);
 	get_nsid(fd, &path, &nsid);
 	if (nsid == 0) {
 		nsid = NVME_GLOBAL_NAMESPACE_TAG;
@@ -153,7 +165,7 @@ format(const struct cmd *f, int argc, char *argv[])
 		 * string to get the controller substring and namespace ID.
 		 */
 		close(fd);
-		open_dev(path, &fd, 1, 1);
+		open_dev(path, &fd, !opt.dry_run, 1);
 	}
 	free(path);
 
@@ -178,20 +190,18 @@ format(const struct cmd *f, int argc, char *argv[])
 		/* Try to keep previous namespace parameters. */
 		if (read_namespace_data(fd, nsid, &nsd))
 			errx(EX_IOERR, "Identify request failed");
+		if (nsd.nlbaf >= nitems(nsd.lbaf))
+			errx(EX_DATAERR, "invalid number of LBA formats");
 		if (lbaf < 0)
-			lbaf = (nsd.flbas >> NVME_NS_DATA_FLBAS_FORMAT_SHIFT)
-			    & NVME_NS_DATA_FLBAS_FORMAT_MASK;
+			lbaf = nvme_ns_data_format_index(&nsd);
 		if (lbaf > nsd.nlbaf)
 			errx(EX_USAGE, "LBA format is out of range");
 		if (ms < 0)
-			ms = (nsd.flbas >> NVME_NS_DATA_FLBAS_EXTENDED_SHIFT)
-			    & NVME_NS_DATA_FLBAS_EXTENDED_MASK;
+			ms = NVMEV(NVME_NS_DATA_FLBAS_EXTENDED, nsd.flbas);
 		if (pi < 0)
-			pi = (nsd.dps >> NVME_NS_DATA_DPS_MD_START_SHIFT)
-			    & NVME_NS_DATA_DPS_MD_START_MASK;
+			pi = NVMEV(NVME_NS_DATA_DPS_PIT, nsd.dps);
 		if (pil < 0)
-			pil = (nsd.dps >> NVME_NS_DATA_DPS_PIT_SHIFT)
-			    & NVME_NS_DATA_DPS_PIT_MASK;
+			pil = NVMEV(NVME_NS_DATA_DPS_MD_START, nsd.dps);
 	} else {
 
 		/* We have no previous parameters, so default to zeroes. */
@@ -206,10 +216,17 @@ format(const struct cmd *f, int argc, char *argv[])
 	}
 
 	memset(&pt, 0, sizeof(pt));
-	pt.cmd.opc = NVME_OPC_FORMAT_NVM;
-	pt.cmd.nsid = htole32(nsid);
-	pt.cmd.cdw10 = htole32((ses << 9) + (pil << 8) + (pi << 5) +
-	    (ms << 4) + lbaf);
+	if (pi > 3)
+		errx(EX_DATAERR, "invalid protection information type");
+	nvme_admin_format_cmd(&pt.cmd, nsid, ses, pil, pi, ms, lbaf);
+	if (opt.dry_run) {
+		printf("Format NVM: opc=%#x nsid=%#010x cdw10=%#010x "
+		    "(lbaf=%d mset=%d pi=%d pil=%d ses=%d)\n",
+		    NVME_OPC_FORMAT_NVM, nsid, le32toh(pt.cmd.cdw10), lbaf,
+		    ms, pi, pil, ses);
+		close(fd);
+		exit(0);
+	}
 
 	if (ioctl(fd, NVME_PASSTHROUGH_CMD, &pt) < 0)
 		err(EX_IOERR, "format request failed");

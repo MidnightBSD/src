@@ -164,6 +164,8 @@ nvme_ns_dump(struct nvme_namespace *ns, void *virt, off_t offset, size_t len)
 	uint64_t lba, lba_count;
 	int i;
 
+	if (ns->data.nsze == 0)
+		return (ENXIO);
 	status.done = FALSE;
 	req = nvme_allocate_request_vaddr(virt, len, nvme_completion_poll_cb,
 	    &status);
