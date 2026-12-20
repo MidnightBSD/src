@@ -591,8 +591,10 @@ nvme_ns_construct(struct nvme_namespace *ns, uint32_t id,
 	 * cdev may have already been created, if we are reconstructing the
 	 *  namespace after a controller-level reset.
 	 */
-	if (ns->cdev != NULL)
+	if (ns->cdev != NULL) {
+		ns->cdev->si_iosize_max = ctrlr->max_xfer_size;
 		return (0);
+	}
 
 	/*
 	 * Namespace IDs start at 1, so we need to subtract 1 to create a
@@ -610,6 +612,8 @@ nvme_ns_construct(struct nvme_namespace *ns, uint32_t id,
 	if (res != 0)
 		return (ENXIO);
 
+	/* Keep physio requests within the payload DMA tag's limit. */
+	ns->cdev->si_iosize_max = ctrlr->max_xfer_size;
 	ns->cdev->si_flags |= SI_UNMAPPED;
 
 	return (0);

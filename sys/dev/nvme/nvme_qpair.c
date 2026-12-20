@@ -517,6 +517,10 @@ nvme_qpair_manual_complete_request(struct nvme_qpair *qpair,
 	cpl.sqid = qpair->id;
 	cpl.status |= (sct & NVME_STATUS_SCT_MASK) << NVME_STATUS_SCT_SHIFT;
 	cpl.status |= (sc & NVME_STATUS_SC_MASK) << NVME_STATUS_SC_SHIFT;
+	if (sct == NVME_SCT_GENERIC && sc == NVME_SC_DATA_TRANSFER_ERROR) {
+		cpl.cid = req->cmd.cid;
+		cpl.status |= DO_NOT_RETRY << NVME_STATUS_DNR_SHIFT;
+	}
 
 	error = nvme_completion_is_error(&cpl);
 
@@ -1055,7 +1059,6 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 	mtx_assert(&qpair->lock, MA_OWNED);
 
 	req = tr->req;
-	req->cmd.cid = tr->cid;
 	qpair->act_tr[tr->cid] = tr;
 	ctrlr = qpair->ctrlr;
 
@@ -1091,17 +1094,18 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 static void
 nvme_payload_map(void *arg, bus_dma_segment_t *seg, int nseg, int error)
 {
-	struct nvme_tracker 	*tr = arg;
+	struct nvme_tracker	*tr = arg;
 	uint32_t		cur_nseg;
 
 	/*
-	 * If the mapping operation failed, return immediately.  The caller
-	 *  is responsible for detecting the error status and failing the
-	 *  tracker manually.
+	 * busdma can report failure only through the callback.  NOWAIT
+	 * makes the callback synchronous, so the caller can reclaim the
+	 * tracker without syncing or unloading an unsuccessful mapping.
 	 */
 	if (error != 0) {
 		nvme_printf(tr->qpair->ctrlr,
-		    "nvme_payload_map err %d\n", error);
+		    "payload DMA mapping failed with error %d\n", error);
+		tr->req = NULL;
 		return;
 	}
 
@@ -1141,10 +1145,10 @@ static void
 _nvme_qpair_submit_request(struct nvme_qpair *qpair, struct nvme_request *req)
 {
 	struct nvme_tracker	*tr;
-	int			err = 0;
 
 	mtx_assert(&qpair->lock, MA_OWNED);
 
+again:
 	tr = TAILQ_FIRST(&qpair->free_tr);
 	req->qpair = qpair;
 
@@ -1175,8 +1179,8 @@ _nvme_qpair_submit_request(struct nvme_qpair *qpair, struct nvme_request *req)
 
 	TAILQ_REMOVE(&qpair->free_tr, tr, tailq);
 	TAILQ_INSERT_TAIL(&qpair->outstanding_tr, tr, tailq);
-	if (!qpair->timer_armed)
-		tr->deadline = SBT_MAX;
+	tr->deadline = SBT_MAX;
+	req->cmd.cid = tr->cid;
 	tr->req = req;
 
 	switch (req->type) {
@@ -1184,12 +1188,9 @@ _nvme_qpair_submit_request(struct nvme_qpair *qpair, struct nvme_request *req)
 		KASSERT(req->payload_size <= qpair->ctrlr->max_xfer_size,
 		    ("payload_size (%d) exceeds max_xfer_size (%d)\n",
 		    req->payload_size, qpair->ctrlr->max_xfer_size));
-		err = bus_dmamap_load(tr->qpair->dma_tag_payload,
+		(void)bus_dmamap_load(tr->qpair->dma_tag_payload,
 		    tr->payload_dma_map, req->u.payload, req->payload_size,
-		    nvme_payload_map, tr, 0);
-		if (err != 0)
-			nvme_printf(qpair->ctrlr,
-			    "bus_dmamap_load returned 0x%x!\n", err);
+		    nvme_payload_map, tr, BUS_DMA_NOWAIT);
 		break;
 	case NVME_REQUEST_NULL:
 		nvme_qpair_submit_tracker(tr->qpair, tr);
@@ -1199,37 +1200,37 @@ _nvme_qpair_submit_request(struct nvme_qpair *qpair, struct nvme_request *req)
 		    ("bio->bio_bcount (%jd) exceeds max_xfer_size (%d)\n",
 		    (intmax_t)req->u.bio->bio_bcount,
 		    qpair->ctrlr->max_xfer_size));
-		err = bus_dmamap_load_bio(tr->qpair->dma_tag_payload,
-		    tr->payload_dma_map, req->u.bio, nvme_payload_map, tr, 0);
-		if (err != 0)
-			nvme_printf(qpair->ctrlr,
-			    "bus_dmamap_load_bio returned 0x%x!\n", err);
+		(void)bus_dmamap_load_bio(tr->qpair->dma_tag_payload,
+		    tr->payload_dma_map, req->u.bio, nvme_payload_map, tr,
+		    BUS_DMA_NOWAIT);
 		break;
 	case NVME_REQUEST_CCB:
-		err = bus_dmamap_load_ccb(tr->qpair->dma_tag_payload,
+		(void)bus_dmamap_load_ccb(tr->qpair->dma_tag_payload,
 		    tr->payload_dma_map, req->u.payload,
-		    nvme_payload_map, tr, 0);
-		if (err != 0)
-			nvme_printf(qpair->ctrlr,
-			    "bus_dmamap_load_ccb returned 0x%x!\n", err);
+		    nvme_payload_map, tr, BUS_DMA_NOWAIT);
 		break;
 	default:
 		panic("unknown nvme request type 0x%x\n", req->type);
 		break;
 	}
+	if (tr->req != NULL)
+		return;
 
-	if (err != 0) {
-		/*
-		 * The dmamap operation failed, so we manually fail the
-		 *  tracker here with DATA_TRANSFER_ERROR status.
-		 *
-		 * nvme_qpair_manual_complete_tracker must not be called
-		 *  with the qpair lock held.
-		 */
-		mtx_unlock(&qpair->lock);
-		nvme_qpair_manual_complete_tracker(tr, NVME_SCT_GENERIC,
-		    NVME_SC_DATA_TRANSFER_ERROR, DO_NOT_RETRY, ERROR_PRINT_ALL);
-		mtx_lock(&qpair->lock);
+	/* No command was submitted.  Complete outside the queue lock. */
+	TAILQ_REMOVE(&qpair->outstanding_tr, tr, tailq);
+	TAILQ_INSERT_HEAD(&qpair->free_tr, tr, tailq);
+	mtx_unlock(&qpair->lock);
+	nvme_qpair_manual_complete_request(qpair, req, NVME_SCT_GENERIC,
+	    NVME_SC_DATA_TRANSFER_ERROR);
+	mtx_lock(&qpair->lock);
+
+	/* Repeated mapping failures must not recurse through completion. */
+	if (!STAILQ_EMPTY(&qpair->queued_req) &&
+	    qpair->recovery_state == RECOVERY_NONE &&
+	    !qpair->ctrlr->is_resetting && !TAILQ_EMPTY(&qpair->free_tr)) {
+		req = STAILQ_FIRST(&qpair->queued_req);
+		STAILQ_REMOVE_HEAD(&qpair->queued_req, stailq);
+		goto again;
 	}
 }
 
