@@ -1,6 +1,8 @@
 Updating Information for MidnightBSD users.
 
 20261220:
+	mport 2.8.11
+
 	Add USB 3.2 SuperSpeedPlus support and update USB controller
 	identification, transfer recovery and resume handling.  Rebuild
 	and install the kernel, USB modules and world together, then reboot.
