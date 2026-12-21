@@ -141,7 +141,6 @@ struct nvme_request {
 
 struct nvme_async_event_request {
 	struct nvme_controller		*ctrlr;
-	struct nvme_request		*req;
 	struct nvme_completion		cpl;
 	uint32_t			log_page_id;
 	uint32_t			log_page_size;
@@ -250,6 +249,7 @@ struct nvme_controller {
 #define QUIRK_APPLE_SHARED_CID_SPACE	0x20
 #define QUIRK_APPLE_NO_ASYNC_EVENT	0x40
 #define QUIRK_APPLE_SINGLE_VECTOR	0x80
+#define QUIRK_EMPTY_NAMESPACE_CHANGED_LOG	0x100
 #define QUIRK_APPLE_S3X_NS1_ONLY		0x200
 #define QUIRK_APPLE_128_BYTE_SQES	0x400
 #define QUIRK_PCIE_FLR_ON_FATAL		0x800

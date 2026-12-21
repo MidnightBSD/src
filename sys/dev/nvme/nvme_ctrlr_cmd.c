@@ -163,7 +163,7 @@ nvme_ctrlr_cmd_delete_io_sq(struct nvme_controller *ctrlr,
 }
 
 static struct nvme_request *
-nvme_allocate_feature_request(void *payload, uint32_t payload_size,
+nvme_allocate_admin_request(void *payload, uint32_t payload_size,
     nvme_cb_fn_t cb_fn, void *cb_arg)
 {
 	struct nvme_completion cpl = { 0 };
@@ -191,7 +191,7 @@ nvme_ctrlr_cmd_set_feature(struct nvme_controller *ctrlr, uint8_t feature,
 	struct nvme_request *req;
 	struct nvme_command *cmd;
 
-	req = nvme_allocate_feature_request(payload, payload_size, cb_fn,
+	req = nvme_allocate_admin_request(payload, payload_size, cb_fn,
 	    cb_arg);
 	if (req == NULL)
 		return;
@@ -216,7 +216,7 @@ nvme_ctrlr_cmd_get_feature(struct nvme_controller *ctrlr, uint8_t feature,
 	struct nvme_request *req;
 	struct nvme_command *cmd;
 
-	req = nvme_allocate_feature_request(payload, payload_size, cb_fn,
+	req = nvme_allocate_admin_request(payload, payload_size, cb_fn,
 	    cb_arg);
 	if (req == NULL)
 		return;
@@ -285,7 +285,10 @@ nvme_ctrlr_cmd_get_log_page(struct nvme_controller *ctrlr, uint8_t log_page,
 	struct nvme_request *req;
 	struct nvme_command *cmd;
 
-	req = nvme_allocate_request_vaddr(payload, payload_size, cb_fn, cb_arg);
+	req = nvme_allocate_admin_request(payload, payload_size, cb_fn,
+	    cb_arg);
+	if (req == NULL)
+		return;
 
 	cmd = &req->cmd;
 	cmd->opc = NVME_OPC_GET_LOG_PAGE;
