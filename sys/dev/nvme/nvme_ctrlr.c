@@ -574,7 +574,7 @@ nvme_ctrlr_create_qpairs(struct nvme_controller *ctrlr)
 	return (0);
 }
 
-static int
+int
 nvme_ctrlr_delete_qpairs(struct nvme_controller *ctrlr)
 {
 	struct nvme_completion_poll_status	status;
@@ -917,6 +917,44 @@ nvme_ctrlr_submit_aers(struct nvme_controller *ctrlr)
 
 	for (i = 0; i < ctrlr->num_aers; i++)
 		nvme_ctrlr_construct_and_submit_aer(ctrlr, &ctrlr->aer[i]);
+}
+
+static void
+nvme_ctrlr_arbitration_done(void *arg, const struct nvme_completion *cpl)
+{
+	struct nvme_controller *ctrlr = arg;
+
+	if (nvme_completion_is_error(cpl))
+		nvme_printf(ctrlr, "setting arbitration burst failed\n");
+}
+
+static void
+nvme_ctrlr_configure_arbitration(struct nvme_controller *ctrlr)
+{
+	int burst;
+
+	burst = -1;
+	TUNABLE_INT_FETCH("hw.nvme.arb_burst", &burst);
+	if (burst < -1 || burst > NVME_ARB_AB_NO_LIMIT) {
+		nvme_printf(ctrlr, "invalid hw.nvme.arb_burst=%d specified\n",
+		    burst);
+		burst = -1;
+	}
+
+	if (burst == -1) {
+		if (ctrlr->cdata.rab == 0 ||
+		    (ctrlr->quirks & QUIRK_IGNORE_RAB) != 0)
+			return;
+		burst = min(ctrlr->cdata.rab, NVME_ARB_AB_NO_LIMIT);
+	} else if ((ctrlr->quirks & QUIRK_IGNORE_RAB) != 0) {
+		nvme_printf(ctrlr,
+		    "forcing arbitration burst %d despite controller quirk\n",
+		    burst);
+	}
+
+	nvme_ctrlr_cmd_set_feature(ctrlr, NVME_FEAT_ARBITRATION,
+	    (burst & NVME_ARB_AB_MASK) << NVME_ARB_AB_SHIFT,
+	    0, 0, 0, 0, NULL, 0, nvme_ctrlr_arbitration_done, ctrlr);
 }
 
 static void
@@ -1278,6 +1316,7 @@ nvme_ctrlr_start(void *ctrlr_arg, bool resetting)
 		return;
 	}
 
+	nvme_ctrlr_configure_arbitration(ctrlr);
 	nvme_ctrlr_configure_aer(ctrlr);
 	if (!resetting)
 		nvme_ctrlr_submit_aers(ctrlr);
