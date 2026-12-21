@@ -587,7 +587,9 @@ nvme_ctrlr_construct_namespaces(struct nvme_controller *ctrlr)
 
 	for (i = 0; i < min(ctrlr->cdata.nn, NVME_MAX_NAMESPACES); i++) {
 		ns = &ctrlr->ns[i];
-		nvme_ns_construct(ns, i+1, ctrlr);
+		/* nvme_notify() skips namespaces with zero size. */
+		if (nvme_ns_construct(ns, i + 1, ctrlr) != 0)
+			ns->data.nsze = 0;
 	}
 
 	return (0);

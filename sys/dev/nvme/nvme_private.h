@@ -224,6 +224,7 @@ struct nvme_namespace {
 	struct cdev			*cdev;
 	void				*cons_cookie[NVME_MAX_CONSUMERS];
 	uint32_t			boundary;
+	uint32_t			sector_size;
 	struct mtx			lock;
 };
 

@@ -59,19 +59,6 @@ CMD_COMMAND(devlist_cmd);
 
 /* End of tables for command line parsing */
 
-static inline uint32_t
-ns_get_sector_size(struct nvme_namespace_data *nsdata)
-{
-	uint8_t flbas_fmt, lbads;
-
-	flbas_fmt = (nsdata->flbas >> NVME_NS_DATA_FLBAS_FORMAT_SHIFT) &
-		NVME_NS_DATA_FLBAS_FORMAT_MASK;
-	lbads = (nsdata->lbaf[flbas_fmt] >> NVME_NS_DATA_LBAF_LBADS_SHIFT) &
-		NVME_NS_DATA_LBAF_LBADS_MASK;
-
-	return (1 << lbads);
-}
-
 static void
 devlist(const struct cmd *f, int argc, char *argv[])
 {
@@ -79,7 +66,7 @@ devlist(const struct cmd *f, int argc, char *argv[])
 	struct nvme_namespace_data	nsdata;
 	char				name[64];
 	uint8_t				mn[64];
-	uint32_t			i;
+	uint32_t			i, sectorsize;
 	int				ctrlr, fd, found, ret;
 
 	if (arg_parse(argc, argv, f))
@@ -113,10 +100,15 @@ devlist(const struct cmd *f, int argc, char *argv[])
 				continue;
 			sprintf(name, "%s%d%s%d", NVME_CTRLR_PREFIX, ctrlr,
 			    NVME_NS_PREFIX, i + 1);
+			sectorsize = nvme_ns_data_sector_size(&nsdata);
+			if (sectorsize == 0) {
+				warnx("%s: invalid LBA format", name);
+				continue;
+			}
 			printf("  %10s (%lldMB)\n",
 				name,
 				nsdata.nsze *
-				(long long)ns_get_sector_size(&nsdata) /
+				(long long)sectorsize /
 				1024 / 1024);
 		}
 

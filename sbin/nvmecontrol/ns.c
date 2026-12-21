@@ -552,6 +552,8 @@ nscreate(const struct cmd *f, int argc, char *argv[])
 	if (arg_parse(argc, argv, f))
 		return;
 
+	if (create_opt.lbaf != NONE && create_opt.lbaf >= nitems(nsdata.lbaf))
+		errx(EX_USAGE, "LBA format is out of range");
 	if (create_opt.cap == NONE64)
 		create_opt.cap = create_opt.nsze;
 	if (create_opt.nsze == NONE64) {
@@ -587,6 +589,8 @@ nscreate(const struct cmd *f, int argc, char *argv[])
 			nsdata.flbas |= (create_opt.lbaf &
 			    NVME_NS_DATA_FLBAS_FORMAT_MASK)
 			    << NVME_NS_DATA_FLBAS_FORMAT_SHIFT;
+			nsdata.flbas |= (create_opt.lbaf >> 4)
+			    << NVME_NS_DATA_FLBAS_FORMAT_MSB_SHIFT;
 		}
 		if (create_opt.mset != NONE) {
 			nsdata.flbas |= (create_opt.mset &

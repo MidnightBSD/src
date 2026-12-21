@@ -220,8 +220,26 @@ reset_body()
 }
 
 
+atf_test_case format_invalid
+format_invalid_head()
+{
+	atf_set "descr" "Reject invalid Format NVM parameters before device access"
+}
+format_invalid_body()
+{
+	for arg in -f64 -f4294967295 -f1x -f-1 -m2 -p4 -l2 -s3; do
+		atf_check -s exit:64 -o empty -e match:"must be between" \
+		    nvmecontrol format -n "$arg" nonexistent
+	done
+	atf_check -s exit:64 -o empty -e match:"Unknown argument" \
+	    nvmecontrol format -n nonexistent extra
+	atf_check -s exit:64 -o empty -e match:"Only one" \
+	    nvmecontrol format -n -C -s 0 nonexistent
+}
+
 atf_init_test_cases()
 {
+	atf_add_test_case format_invalid
 	atf_add_test_case fake_lib
 	atf_add_test_case fake_local_lib
 	atf_add_test_case admin_passthru

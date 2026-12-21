@@ -70,8 +70,9 @@ print_namespace(struct nvme_namespace_data *nsdata)
 	thin_prov = (nsdata->nsfeat >> NVME_NS_DATA_NSFEAT_THIN_PROV_SHIFT) &
 		NVME_NS_DATA_NSFEAT_THIN_PROV_MASK;
 
-	flbas_fmt = (nsdata->flbas >> NVME_NS_DATA_FLBAS_FORMAT_SHIFT) &
-		NVME_NS_DATA_FLBAS_FORMAT_MASK;
+	if (nsdata->nlbaf >= nitems(nsdata->lbaf))
+		errx(EX_DATAERR, "invalid number of LBA formats");
+	flbas_fmt = nvme_ns_data_format_index(nsdata);
 
 	printf("Size:                        %lld blocks\n",
 	    (long long)nsdata->nsze);
@@ -173,15 +174,15 @@ print_namespace(struct nvme_namespace_data *nsdata)
 		lbaf = nsdata->lbaf[i];
 		lbads = (lbaf >> NVME_NS_DATA_LBAF_LBADS_SHIFT) &
 			NVME_NS_DATA_LBAF_LBADS_MASK;
-		if (lbads == 0)
+		if (lbads < 9 || lbads >= 32)
 			continue;
 		ms = (lbaf >> NVME_NS_DATA_LBAF_MS_SHIFT) &
 			NVME_NS_DATA_LBAF_MS_MASK;
 		rp = (lbaf >> NVME_NS_DATA_LBAF_RP_SHIFT) &
 			NVME_NS_DATA_LBAF_RP_MASK;
-		printf("LBA Format #%02d: Data Size: %5d  Metadata Size: %5d"
+		printf("LBA Format #%02u: Data Size: %5u  Metadata Size: %5u"
 		    "  Performance: %s\n",
-		    i, 1 << lbads, ms, (rp == 0) ? "Best" :
+		    i, 1U << lbads, ms, (rp == 0) ? "Best" :
 		    (rp == 1) ? "Better" : (rp == 2) ? "Good" : "Degraded");
 	}
 }
