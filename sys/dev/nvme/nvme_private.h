@@ -32,6 +32,7 @@
 #include <sys/param.h>
 #include <sys/bio.h>
 #include <sys/bus.h>
+#include <sys/eventhandler.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/malloc.h>
@@ -107,6 +108,7 @@ MALLOC_DECLARE(M_NVME);
 
 extern int32_t		nvme_retry_count;
 extern bool		nvme_verbose_cmd_dump;
+extern bool		nvme_timestamp_enable;
 
 struct nvme_completion_poll_status {
 	struct nvme_completion	cpl;
@@ -275,6 +277,7 @@ struct nvme_controller {
 
 	/* Fields for tracking progress during controller initialization. */
 	struct intr_config_hook	config_hook;
+	eventhandler_tag	timestamp_tag;
 	uint32_t		ns_identified;
 	uint32_t		queues_created;
 

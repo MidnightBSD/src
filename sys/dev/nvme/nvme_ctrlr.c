@@ -1147,6 +1147,49 @@ failed:
 }
 
 static void
+nvme_ctrlr_set_timestamp(void *arg)
+{
+	struct nvme_controller *ctrlr = arg;
+	struct nvme_completion_poll_status status;
+	struct nvme_timestamp_data *ts;
+	struct timespec now;
+	uint64_t ms;
+	int i;
+
+	if (ctrlr->is_failed || ctrlr->is_dying)
+		return;
+	ts = malloc(sizeof(*ts), M_NVME, M_WAITOK | M_ZERO);
+	getnanotime(&now);
+	ms = (uint64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+	for (i = 0; i < nitems(ts->tstmp); i++)
+		ts->tstmp[i] = (ms >> (i * 8)) & 0xff;
+
+	status.done = 0;
+	nvme_ctrlr_cmd_set_feature(ctrlr, NVME_FEAT_TIMESTAMP, 0, 0, 0, 0, 0,
+	    ts, sizeof(*ts), nvme_completion_poll_cb, &status);
+	nvme_completion_poll(&status);
+	if (nvme_completion_is_error(&status.cpl) && bootverbose)
+		nvme_printf(ctrlr, "failed to set the timestamp\n");
+	free(ts, M_NVME);
+}
+
+static void
+nvme_ctrlr_configure_timestamp(struct nvme_controller *ctrlr, bool resetting)
+{
+
+	if (!nvme_timestamp_enable ||
+	    !NVMEV(NVME_CTRLR_DATA_ONCS_TIMESTAMP, ctrlr->cdata.oncs))
+		return;
+
+	/* inittodr() runs just before the mountroot event. */
+	if (root_mounted())
+		nvme_ctrlr_set_timestamp(ctrlr);
+	else if (!resetting)
+		ctrlr->timestamp_tag = EVENTHANDLER_REGISTER(mountroot,
+		    nvme_ctrlr_set_timestamp, ctrlr, EVENTHANDLER_PRI_ANY);
+}
+
+static void
 nvme_ctrlr_start(void *ctrlr_arg, bool resetting)
 {
 	struct nvme_controller *ctrlr = ctrlr_arg;
@@ -1225,6 +1268,7 @@ nvme_ctrlr_start(void *ctrlr_arg, bool resetting)
 	nvme_ctrlr_configure_aer(ctrlr);
 	nvme_ctrlr_configure_int_coalescing(ctrlr);
 	nvme_ctrlr_configure_apst(ctrlr);
+	nvme_ctrlr_configure_timestamp(ctrlr, resetting);
 
 	for (i = 0; i < ctrlr->num_io_queues; i++)
 		nvme_io_qpair_enable(&ctrlr->ioq[i]);
@@ -1616,6 +1660,11 @@ nvme_ctrlr_destruct(struct nvme_controller *ctrlr, device_t dev)
 	int	gone, i;
 
 	ctrlr->is_dying = true;
+
+	if (ctrlr->timestamp_tag != NULL) {
+		EVENTHANDLER_DEREGISTER(mountroot, ctrlr->timestamp_tag);
+		ctrlr->timestamp_tag = NULL;
+	}
 
 	if (ctrlr->resource == NULL)
 		goto nores;
