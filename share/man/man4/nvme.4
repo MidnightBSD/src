@@ -117,6 +117,21 @@ of MSI-X vectors consumed by the device, set the following tunable value in
 hw.nvme.min_cpus_per_ioq=X
 .Ed
 .Pp
+After a timeout the driver polls the completion queue for missed interrupts.
+By default, a command that is still overdue causes a controller reset.
+To first try the NVMe Abort command for both I/O and administrative
+requests, add the following to
+.Xr loader.conf 5 :
+.Bd -literal -offset indent
+hw.nvme.enable_aborts=1
+.Ed
+.Pp
+The driver allows one administrative timeout period for the original
+command to complete after sending an Abort.
+For polled commands this grace period is one second.
+It resets the controller if the command remains outstanding, if the Abort
+itself times out, or if it cannot submit the Abort.
+.Pp
 Format NVM commands have a separate timeout because formatting a namespace
 can take longer than other administrative commands.
 The default is 600 seconds.

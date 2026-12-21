@@ -158,6 +158,7 @@ struct nvme_tracker {
 	struct nvme_request		*req;
 	struct nvme_qpair		*qpair;
 	sbintime_t			deadline;
+	bool				abort_sent;
 	bus_dmamap_t			payload_dma_map;
 	uint16_t			cid;
 
@@ -167,8 +168,6 @@ struct nvme_tracker {
 
 enum nvme_recovery {
 	RECOVERY_NONE = 0,		/* Normal operations */
-	RECOVERY_START,			/* Deadline has passed, start recovering */
-	RECOVERY_RESET,			/* This pass, initiate reset of controller */
 	RECOVERY_WAITING,		/* waiting for the reset to complete */
 };
 struct nvme_qpair {
@@ -182,6 +181,7 @@ struct nvme_qpair {
 	struct resource		*res;
 	void 			*tag;
 
+	struct mtx		recovery;
 	struct callout		timer;
 	sbintime_t		deadline;
 	bool			timer_armed;
@@ -276,6 +276,7 @@ struct nvme_controller {
 
 	int			msi_count;
 	uint32_t		enable_aborts;
+	u_int			outstanding_aborts;
 
 	uint32_t		num_io_queues;
 	uint32_t		max_hw_pend_io;
@@ -471,8 +472,6 @@ void	nvme_ctrlr_cmd_set_num_queues(struct nvme_controller *ctrlr,
 void	nvme_ctrlr_cmd_set_async_event_config(struct nvme_controller *ctrlr,
 					      uint32_t state,
 					      nvme_cb_fn_t cb_fn, void *cb_arg);
-void	nvme_ctrlr_cmd_abort(struct nvme_controller *ctrlr, uint16_t cid,
-			     uint16_t sqid, nvme_cb_fn_t cb_fn, void *cb_arg);
 
 void	nvme_completion_poll_cb(void *arg, const struct nvme_completion *cpl);
 
