@@ -181,6 +181,26 @@ nsid_body()
 	atf_check -s not-exit:0 -o ignore -e match:"${INV_OPT_MSG}" nvmecontrol nsid ${INV_OPT} ${TEST_DEV}
 }
 
+atf_test_case power_invalid
+power_invalid_head()
+{
+	atf_set "descr" "Reject invalid power settings before device access"
+}
+power_invalid_body()
+{
+	for arg in -a2 -a-1 -a1x -m-1 -m4294967296 -d0:1 -d1:0 -d32:1 \
+	    -d1:16777216 -d1:1, -d1:2x -d1:1,1:2 -p32 -w0; do
+		atf_check -s exit:64 -o empty -e not-empty \
+		    nvmecontrol power "$arg" nonexistent
+	done
+	atf_check -s exit:64 -o empty -e not-empty \
+	    nvmecontrol power -d 0:0 -m 1 nonexistent
+	atf_check -s exit:64 -o empty -e not-empty \
+	    nvmecontrol power -a 1 -p 0 nonexistent
+	atf_check -s exit:64 -o empty -e not-empty \
+	    nvmecontrol power -l -a 0 nonexistent
+}
+
 atf_test_case power
 power_head()
 {
@@ -249,5 +269,6 @@ atf_init_test_cases()
 	atf_add_test_case logpage
 	atf_add_test_case nsid
 	atf_add_test_case power
+	atf_add_test_case power_invalid
 	atf_add_test_case reset
 }

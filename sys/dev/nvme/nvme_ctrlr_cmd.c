@@ -162,6 +162,26 @@ nvme_ctrlr_cmd_delete_io_sq(struct nvme_controller *ctrlr,
 	nvme_ctrlr_submit_admin_request(ctrlr, req);
 }
 
+static struct nvme_request *
+nvme_allocate_feature_request(void *payload, uint32_t payload_size,
+    nvme_cb_fn_t cb_fn, void *cb_arg)
+{
+	struct nvme_completion cpl = { 0 };
+	struct nvme_request *req;
+
+	if (payload_size != 0)
+		req = nvme_allocate_request_vaddr(payload, payload_size,
+		    cb_fn, cb_arg);
+	else
+		req = nvme_allocate_request_null(cb_fn, cb_arg);
+	if (req == NULL && cb_fn != NULL) {
+		cpl.status = NVME_SC_INTERNAL_DEVICE_ERROR <<
+		    NVME_STATUS_SC_SHIFT;
+		cb_fn(cb_arg, &cpl);
+	}
+	return (req);
+}
+
 void
 nvme_ctrlr_cmd_set_feature(struct nvme_controller *ctrlr, uint8_t feature,
     uint32_t cdw11, uint32_t cdw12, uint32_t cdw13, uint32_t cdw14,
@@ -171,7 +191,10 @@ nvme_ctrlr_cmd_set_feature(struct nvme_controller *ctrlr, uint8_t feature,
 	struct nvme_request *req;
 	struct nvme_command *cmd;
 
-	req = nvme_allocate_request_null(cb_fn, cb_arg);
+	req = nvme_allocate_feature_request(payload, payload_size, cb_fn,
+	    cb_arg);
+	if (req == NULL)
+		return;
 
 	cmd = &req->cmd;
 	cmd->opc = NVME_OPC_SET_FEATURES;
@@ -193,7 +216,10 @@ nvme_ctrlr_cmd_get_feature(struct nvme_controller *ctrlr, uint8_t feature,
 	struct nvme_request *req;
 	struct nvme_command *cmd;
 
-	req = nvme_allocate_request_null(cb_fn, cb_arg);
+	req = nvme_allocate_feature_request(payload, payload_size, cb_fn,
+	    cb_arg);
+	if (req == NULL)
+		return;
 
 	cmd = &req->cmd;
 	cmd->opc = NVME_OPC_GET_FEATURES;
