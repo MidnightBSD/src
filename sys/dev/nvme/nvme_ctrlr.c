@@ -1086,6 +1086,67 @@ nvme_ctrlr_hmb_enable(struct nvme_controller *ctrlr, bool enable, bool memret)
 }
 
 static void
+nvme_ctrlr_configure_apst(struct nvme_controller *ctrlr)
+{
+	struct nvme_controller_data *cd = &ctrlr->cdata;
+	struct nvme_completion_poll_status status;
+	uint64_t *data;
+	int i, len, size, target;
+	bool enable;
+
+	if (!NVMEV(NVME_CTRLR_DATA_APSTA_APST_SUPP, cd->apsta) ||
+	    !TUNABLE_BOOL_FETCH("hw.nvme.apst_enable", &enable))
+		return;
+
+	size = nitems(cd->power_state) * sizeof(*data);
+	data = malloc(size, M_NVME, M_WAITOK | M_ZERO);
+	if (testenv("hw.nvme.apst_data")) {
+		if (!getenv_array("hw.nvme.apst_data", data, size, &len,
+		    sizeof(*data), GETENV_UNSIGNED) ||
+		    cd->npss >= nitems(cd->power_state) ||
+		    len > (cd->npss + 1) * (int)sizeof(*data))
+			goto invalid;
+		for (i = 0; i < len / (int)sizeof(*data); i++) {
+			if (data[i] == 0)
+				continue;
+			target = (data[i] >> 3) & 0x1f;
+			if (data[i] > UINT32_MAX || (data[i] & 7) != 0 ||
+			    (data[i] >> 8) == 0 || target <= i ||
+			    target > cd->npss || !NVMEV(NVME_PWR_ST_NOPS,
+			    cd->power_state[target].mps_nops))
+				goto invalid;
+			data[i] = htole64(data[i]);
+		}
+	} else {
+		/* Preserve the controller's table when only toggling APST. */
+		status.done = 0;
+		nvme_ctrlr_cmd_get_feature(ctrlr,
+		    NVME_FEAT_AUTONOMOUS_POWER_STATE_TRANSITION, 0,
+		    data, size, nvme_completion_poll_cb, &status);
+		nvme_completion_poll(&status);
+		if (nvme_completion_is_error(&status.cpl))
+			goto failed;
+	}
+
+	status.done = 0;
+	nvme_ctrlr_cmd_set_feature(ctrlr,
+	    NVME_FEAT_AUTONOMOUS_POWER_STATE_TRANSITION, enable, 0, 0, 0, 0,
+	    data, size, nvme_completion_poll_cb, &status);
+	nvme_completion_poll(&status);
+	if (nvme_completion_is_error(&status.cpl))
+		goto failed;
+out:
+	free(data, M_NVME);
+	return;
+invalid:
+	nvme_printf(ctrlr, "invalid hw.nvme.apst_data for this controller\n");
+	goto out;
+failed:
+	nvme_printf(ctrlr, "failed to configure APST\n");
+	goto out;
+}
+
+static void
 nvme_ctrlr_start(void *ctrlr_arg, bool resetting)
 {
 	struct nvme_controller *ctrlr = ctrlr_arg;
@@ -1163,6 +1224,7 @@ nvme_ctrlr_start(void *ctrlr_arg, bool resetting)
 
 	nvme_ctrlr_configure_aer(ctrlr);
 	nvme_ctrlr_configure_int_coalescing(ctrlr);
+	nvme_ctrlr_configure_apst(ctrlr);
 
 	for (i = 0; i < ctrlr->num_io_queues; i++)
 		nvme_io_qpair_enable(&ctrlr->ioq[i]);

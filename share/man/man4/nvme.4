@@ -135,6 +135,37 @@ hw.nvme.hmb_max
 .Pp
 The default value is 5% of physical memory size per device.
 .Pp
+By default the driver leaves Autonomous Power State Transition
+.Pq APST
+settings unchanged.
+To enable APST on all supporting controllers at startup and after
+a controller reset, add the following to
+.Xr loader.conf 5 :
+.Bd -literal -offset indent
+hw.nvme.apst_enable="1"
+.Ed
+.Pp
+Set this value to 0 to disable APST.
+The driver preserves each controller's transition table unless
+.Va hw.nvme.apst_data
+is also set.
+For example, on a controller with non-operational states 3 and 4,
+the following requests a transition from state 0 to 3 after 100 ms
+of inactivity and from state 3 to 4 after another 1000 ms:
+.Bd -literal -offset indent
+hw.nvme.apst_data="0x6418 0 0 0x3e820"
+.Ed
+.Pp
+Specify up to 32 integers in order of source state, starting with state 0.
+Bits 3 through 7 select a deeper non-operational state and bits 8 through 31
+give the idle time in milliseconds.
+All other bits must be zero.
+Zero or omitted entries specify no transition.
+The driver skips the change on controllers for which the table is invalid.
+Use
+.Xr nvmecontrol 8
+to inspect the available states and test settings before making them permanent.
+.Pp
 The
 .Xr nvd 4
 driver is used to provide a disk driver to the system by default.

@@ -171,9 +171,13 @@
 .Aq Ar device-id
 .Nm
 .Ic power
-.Op Fl l
-.Op Fl p power_state
-.Op Fl w workload_hint
+.Op Fl l | Fl p Ar power_state Op Fl w Ar workload_hint
+.Aq Ar device-id | Ar namespace-id
+.Nm
+.Ic power
+.Op Fl a Ar 0|1
+.Op Fl d Ar target:idle,... | Fl m Ar limit
+.Aq Ar device-id | Ar namespace-id
 .Nm
 .Ic selftest
 .Aq Fl c Ar code
@@ -475,10 +479,45 @@ mode.
 This will report status on a sanitize that is already running on the drive.
 .El
 .Ss power
-Manage the power modes of the NVMe controller.
+With no options, show the current power state, workload hint and,
+if supported, the Autonomous Power State Transition
+.Pq APST
+settings.
+Changes apply to the controller and may be lost on reset.
+See
+.Xr nvme 4
+for persistent settings.
+Use APST options separately from manual power state selection.
 .Bl -tag -width 6n
 .It Fl l
 List all supported power modes.
+.It Fl a Ar 0|1
+Disable or enable APST.
+Without
+.Fl d
+or
+.Fl m ,
+keep the current transition table.
+.It Fl d Ar target:idle,...
+Replace the APST table with a comma-separated list of decimal pairs,
+one per source state starting at state 0.
+Each pair specifies a deeper non-operational state and an idle time
+from 1 to 16777215 milliseconds.
+Use 0:0 for no transition.
+Omitted trailing states have no transition.
+.It Fl m Ar limit
+Generate a table using non-operational states whose combined entry and
+exit latency is at most
+.Ar limit
+milliseconds.
+The idle time is 50 times that latency, rounded up to whole milliseconds
+and limited to the range 1 through 16777215.
+Both
+.Fl d
+and
+.Fl m
+preserve the enable setting unless combined with
+.Fl a .
 .It Fl p Ar mode
 Set the power mode to
 .Ar mode .
@@ -486,7 +525,8 @@ This must be a mode listed with the
 .Dl nvmecontrol power -l
 command.
 .It Fl w Ar hint
-Set the workload hint for automatic power mode control.
+Set the workload hint for the state selected with
+.Fl p .
 .Bl -tag -compact -width 6n
 .It 0
 No workload hint is provided.
@@ -698,7 +738,11 @@ Set the current power mode.
 .Pp
 .Dl nvmecontrol power nvme0
 .Pp
-Get the current power mode.
+Get the current power mode and any supported APST settings.
+.Pp
+.Dl nvmecontrol power -a 1 -m 10 nvme0
+.Pp
+Enable APST with a combined latency limit of 10 milliseconds.
 .Pp
 .Dl nvmecontrol identify -n 0 nda0
 .Pp
