@@ -713,13 +713,12 @@ nvme_ctrlr_async_event_log_page_cb(void *arg, const struct nvme_completion *cpl)
 	struct nvme_health_information_page	*health_info;
 	struct nvme_ns_list			*nsl;
 	struct nvme_error_information_entry	*err;
-	int i;
+	uint32_t i, nn;
 
-	/*
-	 * If the log page fetch for some reason completed with an error,
-	 *  don't pass log page data to the consumers.  In practice, this case
-	 *  should never happen.
-	 */
+	if (aer->ctrlr->is_dying || aer->ctrlr->is_failed)
+		return;
+
+	/* A failed fetch, including allocation failure, has no log data. */
 	if (nvme_completion_is_error(cpl))
 		nvme_notify_async_consumers(aer->ctrlr, &aer->cpl,
 		    aer->log_page_id, NULL, 0);
@@ -728,7 +727,7 @@ nvme_ctrlr_async_event_log_page_cb(void *arg, const struct nvme_completion *cpl)
 		switch (aer->log_page_id) {
 		case NVME_LOG_ERROR:
 			err = (struct nvme_error_information_entry *)aer->log_page_buffer;
-			for (i = 0; i < (aer->ctrlr->cdata.elpe + 1); i++)
+			for (i = 0; i < aer->log_page_size / sizeof(*err); i++)
 				nvme_error_information_entry_swapbytes(err++);
 			break;
 		case NVME_LOG_HEALTH_INFORMATION:
@@ -778,11 +777,16 @@ nvme_ctrlr_async_event_log_page_cb(void *arg, const struct nvme_completion *cpl)
 		} else if (aer->log_page_id == NVME_LOG_CHANGED_NAMESPACE &&
 		    !nvme_use_nvd) {
 			nsl = (struct nvme_ns_list *)aer->log_page_buffer;
+			nn = nvme_ctrlr_num_namespaces(aer->ctrlr);
+			/* EBS can signal a resize with an empty change list. */
+			if (nsl->ns[0] == 0 && (aer->ctrlr->quirks &
+			    QUIRK_EMPTY_NAMESPACE_CHANGED_LOG) != 0) {
+				for (i = 1; i <= nn; i++)
+					nvme_notify_ns(aer->ctrlr, i);
+			}
 			for (i = 0; i < nitems(nsl->ns) && nsl->ns[i] != 0; i++) {
-				if (nsl->ns[i] >
-				    nvme_ctrlr_num_namespaces(aer->ctrlr))
-					continue;
-				nvme_notify_ns(aer->ctrlr, nsl->ns[i]);
+				if (nsl->ns[i] <= nn)
+					nvme_notify_ns(aer->ctrlr, nsl->ns[i]);
 			}
 		}
 
@@ -806,7 +810,8 @@ nvme_ctrlr_async_event_cb(void *arg, const struct nvme_completion *cpl)
 {
 	struct nvme_async_event_request	*aer = arg;
 
-	if (nvme_completion_is_error(cpl)) {
+	if (aer->ctrlr->is_dying || aer->ctrlr->is_failed ||
+	    nvme_completion_is_error(cpl)) {
 		/*
 		 *  Do not retry failed async event requests.  This avoids
 		 *  infinite loops where a new async event request is submitted
@@ -850,9 +855,15 @@ nvme_ctrlr_construct_and_submit_aer(struct nvme_controller *ctrlr,
 {
 	struct nvme_request *req;
 
+	/* Reset and resume restore all event requests after restarting. */
+	if (ctrlr->is_resetting || ctrlr->is_dying || ctrlr->is_failed)
+		return;
 	aer->ctrlr = ctrlr;
 	req = nvme_allocate_request_null(nvme_ctrlr_async_event_cb, aer);
-	aer->req = req;
+	if (req == NULL) {
+		nvme_printf(ctrlr, "cannot allocate async event request\n");
+		return;
+	}
 
 	/*
 	 * Disable timeout here, since asynchronous event requests should by
@@ -867,8 +878,6 @@ static void
 nvme_ctrlr_configure_aer(struct nvme_controller *ctrlr)
 {
 	struct nvme_completion_poll_status	status;
-	struct nvme_async_event_request		*aer;
-	uint32_t				i;
 
 	if (ctrlr->quirks & QUIRK_APPLE_NO_ASYNC_EVENT) {
 		ctrlr->num_aers = 0;
@@ -899,11 +908,15 @@ nvme_ctrlr_configure_aer(struct nvme_controller *ctrlr)
 
 	/* aerl is a zero-based value, so we need to add 1 here. */
 	ctrlr->num_aers = min(NVME_MAX_ASYNC_EVENTS, (ctrlr->cdata.aerl+1));
+}
 
-	for (i = 0; i < ctrlr->num_aers; i++) {
-		aer = &ctrlr->aer[i];
-		nvme_ctrlr_construct_and_submit_aer(ctrlr, aer);
-	}
+static void
+nvme_ctrlr_submit_aers(struct nvme_controller *ctrlr)
+{
+	uint32_t i;
+
+	for (i = 0; i < ctrlr->num_aers; i++)
+		nvme_ctrlr_construct_and_submit_aer(ctrlr, &ctrlr->aer[i]);
 }
 
 static void
@@ -1266,6 +1279,8 @@ nvme_ctrlr_start(void *ctrlr_arg, bool resetting)
 	}
 
 	nvme_ctrlr_configure_aer(ctrlr);
+	if (!resetting)
+		nvme_ctrlr_submit_aers(ctrlr);
 	nvme_ctrlr_configure_int_coalescing(ctrlr);
 	nvme_ctrlr_configure_apst(ctrlr);
 	nvme_ctrlr_configure_timestamp(ctrlr, resetting);
@@ -1342,6 +1357,8 @@ nvme_ctrlr_reset_task(void *arg, int pending)
 		nvme_ctrlr_fail(ctrlr);
 
 	atomic_cmpset_32(&ctrlr->is_resetting, 1, 0);
+	if (ctrlr->is_initialized)
+		nvme_ctrlr_submit_aers(ctrlr);
 }
 
 /*
@@ -1881,6 +1898,7 @@ nvme_ctrlr_resume(struct nvme_controller *ctrlr)
 	 */
 	nvme_ctrlr_start(ctrlr, true);
 	(void)atomic_cmpset_32(&ctrlr->is_resetting, 1, 0);
+	nvme_ctrlr_submit_aers(ctrlr);
 
 	return (0);
 fail:
