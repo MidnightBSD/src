@@ -135,6 +135,16 @@ hw.nvme.hmb_max
 .Pp
 The default value is 5% of physical memory size per device.
 .Pp
+On controllers that support the Timestamp feature, the driver sets the
+controller clock to system time once the root file system is mounted
+and again after each controller reset.
+Controllers attached later receive the current time at initialization.
+To leave the controller clock unchanged, add the following to
+.Xr loader.conf 5 :
+.Bd -literal -offset indent
+hw.nvme.enable_timestamp=0
+.Ed
+.Pp
 By default the driver leaves Autonomous Power State Transition
 .Pq APST
 settings unchanged.
