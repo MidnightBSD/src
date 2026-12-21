@@ -117,6 +117,15 @@ of MSI-X vectors consumed by the device, set the following tunable value in
 hw.nvme.min_cpus_per_ioq=X
 .Ed
 .Pp
+Format NVM commands have a separate timeout because formatting a namespace
+can take longer than other administrative commands.
+The default is 600 seconds.
+To change it for all controllers, set
+.Va hw.nvme.format_timeout_period
+in
+.Xr loader.conf 5
+to a value between 5 and 3600 seconds.
+.Pp
 To force legacy interrupts for all
 .Nm
 driver instances, set the following tunable value in
@@ -230,6 +239,9 @@ The following controller-level sysctls are currently implemented:
 .Bl -tag -width indent
 .It Va dev.nvme.0.num_cpus_per_ioq
 (R) Number of CPUs associated with each I/O queue pair.
+.It Va dev.nvme.0.format_timeout_period
+(R/W) Timeout in seconds for subsequent Format NVM commands.
+Valid values range from 5 to 3600.
 .It Va dev.nvme.0.int_coal_time
 (R/W) Interrupt coalescing timer period in microseconds.
 Set to 0 to disable.
