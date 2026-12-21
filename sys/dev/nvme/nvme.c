@@ -131,8 +131,10 @@ nvme_attach(device_t dev)
 	ctrlr->config_hook.ich_func = nvme_ctrlr_start_config_hook;
 	ctrlr->config_hook.ich_arg = ctrlr;
 
-	if (config_intrhook_establish(&ctrlr->config_hook) != 0)
+	if (config_intrhook_establish(&ctrlr->config_hook) != 0) {
+		nvme_ctrlr_destruct(ctrlr, dev);
 		return (ENOMEM);
+	}
 
 	return (0);
 }
@@ -190,7 +192,7 @@ nvme_notify(struct nvme_consumer *cons,
 		 */
 		return;
 	}
-	for (ns_idx = 0; ns_idx < min(ctrlr->cdata.nn, NVME_MAX_NAMESPACES); ns_idx++) {
+	for (ns_idx = 0; ns_idx < nvme_ctrlr_num_namespaces(ctrlr); ns_idx++) {
 		ns = &ctrlr->ns[ns_idx];
 		if (ns->data.nsze == 0)
 			continue;
@@ -289,7 +291,8 @@ nvme_notify_ns(struct nvme_controller *ctrlr, int nsid)
 	    ("%s: Namespace notification to nsid %d exceeds range\n",
 		device_get_nameunit(ctrlr->dev), nsid));
 
-	if (!ctrlr->is_initialized)
+	if (!ctrlr->is_initialized || nsid < 1 ||
+	    nsid > nvme_ctrlr_num_namespaces(ctrlr))
 		return;
 
 	ns = &ctrlr->ns[nsid - 1];

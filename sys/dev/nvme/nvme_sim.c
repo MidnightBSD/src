@@ -90,6 +90,13 @@ nvme_sim_nvmeio(struct cam_sim *sim, union ccb *ccb)
 	struct nvme_controller *ctrlr;
 
 	ctrlr = sim2ctrlr(sim);
+	if (!nvme_ctrlr_cmd_supported(ctrlr, &nvmeio->cmd,
+	    le32toh(nvmeio->cmd.nsid),
+	    ccb->ccb_h.func_code == XPT_NVME_ADMIN)) {
+		ccb->ccb_h.status = CAM_REQ_INVALID;
+		xpt_done(ccb);
+		return;
+	}
 	payload = nvmeio->data_ptr;
 	size = nvmeio->dxfer_len;
 	/* SG LIST ??? */
@@ -184,6 +191,8 @@ nvme_sim_action(struct cam_sim *sim, union ccb *ccb)
 		cpi->hba_eng_cnt = 0;
 		cpi->max_target = 0;
 		cpi->max_lun = ctrlr->cdata.nn;
+		if (ctrlr->quirks & QUIRK_APPLE_S3X_NS1_ONLY)
+			cpi->max_lun = nvme_ctrlr_num_namespaces(ctrlr);
 		cpi->maxio = ctrlr->max_xfer_size;
 		cpi->initiator_id = 0;
 		cpi->bus_id = cam_sim_bus(sim);
