@@ -39,9 +39,11 @@
 
 typedef enum error_print { ERROR_PRINT_NONE, ERROR_PRINT_NO_RETRY, ERROR_PRINT_ALL } error_print_t;
 #define DO_NOT_RETRY	1
+#define NVME_MAX_ABORTS_PER_PASS	16
 
 static void	_nvme_qpair_submit_request(struct nvme_qpair *qpair,
 					   struct nvme_request *req);
+static void	nvme_qpair_disable(struct nvme_qpair *qpair);
 static void	nvme_qpair_destroy(struct nvme_qpair *qpair);
 
 struct nvme_opcode_string {
@@ -428,7 +430,8 @@ nvme_qpair_complete_tracker(struct nvme_tracker *tr,
 	req = tr->req;
 	error = nvme_completion_is_error(cpl);
 	retriable = nvme_completion_is_retry(cpl);
-	retry = error && retriable && req->retries < nvme_retry_count;
+	retry = error && retriable && req->retries < nvme_retry_count &&
+	    !(qpair->id == 0 && req->cmd.opc == NVME_OPC_ABORT);
 	if (retry)
 		qpair->num_retries++;
 	if (error && req->retries >= nvme_retry_count && retriable)
@@ -535,8 +538,8 @@ nvme_qpair_manual_complete_request(struct nvme_qpair *qpair,
 	nvme_free_request(req);
 }
 
-bool
-nvme_qpair_process_completions(struct nvme_qpair *qpair)
+static bool
+_nvme_qpair_process_completions(struct nvme_qpair *qpair)
 {
 	struct nvme_tracker	*tr;
 	struct nvme_completion	cpl;
@@ -682,6 +685,18 @@ nvme_qpair_process_completions(struct nvme_qpair *qpair)
 	return (done != 0);
 }
 
+/* Serialize the interrupt handler with watchdog polling and reset. */
+bool
+nvme_qpair_process_completions(struct nvme_qpair *qpair)
+{
+	bool done;
+
+	mtx_lock(&qpair->recovery);
+	done = _nvme_qpair_process_completions(qpair);
+	mtx_unlock(&qpair->recovery);
+	return (done);
+}
+
 static void
 nvme_qpair_msi_handler(void *arg)
 {
@@ -713,6 +728,9 @@ nvme_qpair_construct(struct nvme_qpair *qpair,
 	qpair->ctrlr = ctrlr;
 
 	mtx_init(&qpair->lock, "nvme qpair lock", NULL, MTX_DEF);
+	mtx_init(&qpair->recovery, "nvme qpair recovery", NULL, MTX_DEF);
+	callout_init_mtx(&qpair->timer, &qpair->recovery, 0);
+	qpair->timer_armed = false;
 
 	/* Note: NVMe PRP format is restricted to 4-byte alignment. */
 	err = bus_dma_tag_create(bus_get_dma_tag(ctrlr->dev),
@@ -777,9 +795,6 @@ nvme_qpair_construct(struct nvme_qpair *qpair,
 	qpair->cmd_bus_addr = queuemem_phys;
 	qpair->cpl_bus_addr = queuemem_phys + cmdsz;
 	prpmem_phys = queuemem_phys + cmdsz + cplsz;
-
-	callout_init(&qpair->timer, 1);
-	qpair->timer_armed = false;
 
 	/*
 	 * Calcuate the stride of the doorbell register. Many emulators set this
@@ -876,7 +891,12 @@ nvme_qpair_destroy(struct nvme_qpair *qpair)
 {
 	struct nvme_tracker	*tr;
 
-	callout_drain(&qpair->timer);
+	if (mtx_initialized(&qpair->recovery)) {
+		mtx_lock(&qpair->recovery);
+		qpair->timer_armed = false;
+		mtx_unlock(&qpair->recovery);
+		callout_drain(&qpair->timer);
+	}
 
 	if (qpair->tag) {
 		bus_teardown_intr(qpair->ctrlr->dev, qpair->res, qpair->tag);
@@ -915,6 +935,8 @@ nvme_qpair_destroy(struct nvme_qpair *qpair)
 
 	if (mtx_initialized(&qpair->lock))
 		mtx_destroy(&qpair->lock);
+	if (mtx_initialized(&qpair->recovery))
+		mtx_destroy(&qpair->recovery);
 
 	if (qpair->res) {
 		bus_release_resource(qpair->ctrlr->dev, SYS_RES_IRQ,
@@ -945,7 +967,12 @@ void
 nvme_admin_qpair_destroy(struct nvme_qpair *qpair)
 {
 
-	nvme_admin_qpair_abort_aers(qpair);
+	if (mtx_initialized(&qpair->recovery)) {
+		mtx_lock(&qpair->recovery);
+		nvme_qpair_disable(qpair);
+		nvme_admin_qpair_abort_aers(qpair);
+		mtx_unlock(&qpair->recovery);
+	}
 	nvme_qpair_destroy(qpair);
 }
 
@@ -957,97 +984,142 @@ nvme_io_qpair_destroy(struct nvme_qpair *qpair)
 }
 
 static void
-nvme_qpair_timeout(void *arg)
+nvme_abort_complete(void *arg, const struct nvme_completion *cpl)
 {
-	struct nvme_qpair	*qpair = arg;
-	struct nvme_controller	*ctrlr = qpair->ctrlr;
-	struct nvme_tracker	*tr;
-	sbintime_t		now;
-	bool			idle;
-	uint32_t		csts;
-	uint8_t			cfs;
-
-	mtx_lock(&qpair->lock);
-	idle = TAILQ_EMPTY(&qpair->outstanding_tr);
-again:
-	switch (qpair->recovery_state) {
-	case RECOVERY_NONE:
-		if (idle)
-			break;
-		now = getsbinuptime();
-		idle = true;
-		TAILQ_FOREACH(tr, &qpair->outstanding_tr, tailq) {
-			if (tr->deadline == SBT_MAX)
-				continue;
-			idle = false;
-			if (now > tr->deadline) {
-				/*
-				 * We're now passed our earliest deadline. We
-				 * need to do expensive things to cope, but next
-				 * time. Flag that and close the door to any
-				 * further processing.
-				 */
-				qpair->recovery_state = RECOVERY_START;
-				nvme_printf(ctrlr, "RECOVERY_START %jd vs %jd\n",
-				    (uintmax_t)now, (uintmax_t)tr->deadline);
-				break;
-			}
-		}
-		break;
-	case RECOVERY_START:
-		/*
-		 * Read csts to get value of cfs - controller fatal status.
-		 * If no fatal status, try to call the completion routine, and
-		 * if completes transactions, report a missed interrupt and
-		 * return (this may need to be rate limited). Otherwise, if
-		 * aborts are enabled and the controller is not reporting
-		 * fatal status, abort the command. Otherwise, just reset the
-		 * controller and hope for the best.
-		 */
-		csts = nvme_mmio_read_4(ctrlr, csts);
-		cfs = (csts >> NVME_CSTS_REG_CFS_SHIFT) & NVME_CSTS_REG_CFS_MASK;
-		if (cfs) {
-			nvme_printf(ctrlr, "Controller in fatal status, resetting\n");
-			qpair->recovery_state = RECOVERY_RESET;
-			goto again;
-		}
-		mtx_unlock(&qpair->lock);
-		if (nvme_qpair_process_completions(qpair)) {
-			nvme_printf(ctrlr, "Completions present in output without an interrupt\n");
-			qpair->recovery_state = RECOVERY_NONE;
-		} else {
-			nvme_printf(ctrlr, "timeout with nothing complete, resetting\n");
-			qpair->recovery_state = RECOVERY_RESET;
-			mtx_lock(&qpair->lock);
-			goto again;
-		}
-		mtx_lock(&qpair->lock);
-		break;
-	case RECOVERY_RESET:
-		/*
-		 * If we get here due to a possible surprise hot-unplug event,
-		 * then we let nvme_ctrlr_reset confirm and fail the
-		 * controller.
-		 */
-		nvme_printf(ctrlr, "Resetting controller due to a timeout%s.\n",
-		    (csts == 0xffffffff) ? " and possible hot unplug" :
-		    (cfs ? " and fatal error status" : ""));
-		nvme_printf(ctrlr, "RECOVERY_WAITING\n");
-		qpair->recovery_state = RECOVERY_WAITING;
-		nvme_ctrlr_reset(ctrlr);
-		break;
-	case RECOVERY_WAITING:
-		nvme_printf(ctrlr, "waiting\n");
-		break;
-	}
+	struct nvme_controller *ctrlr = arg;
 
 	/*
-	 * Rearm the timeout.
+	 * Only the original completion can release its CID.  It can arrive
+	 * before the Abort completion, so never dereference its tracker here.
 	 */
-	if (!idle) {
-		callout_schedule_sbt(&qpair->timer, SBT_1S / 2, SBT_1S / 2, 0);
-	} else {
+	atomic_subtract_int(&ctrlr->outstanding_aborts, 1);
+	if (nvme_completion_is_error(cpl) || (cpl->cdw0 & 1) != 0)
+		nvme_printf(ctrlr, "Abort did not complete the command\n");
+}
+
+/*
+ * The target queue's recovery lock keeps the CID stable through the
+ * doorbell write.  Do not enqueue an Abort in software: by the time a
+ * tracker became available the target CID could have been reused.
+ */
+static int
+nvme_qpair_abort(struct nvme_qpair *qpair, uint16_t cid)
+{
+	struct nvme_controller *ctrlr = qpair->ctrlr;
+	struct nvme_qpair *admin = &ctrlr->adminq;
+	struct nvme_request *req;
+
+	mtx_assert(&qpair->recovery, MA_OWNED);
+	req = nvme_allocate_request_null(nvme_abort_complete, ctrlr);
+	if (req == NULL)
+		return (ENOMEM);
+	req->cmd.opc = NVME_OPC_ABORT;
+	req->cmd.cdw10 = htole32(((uint32_t)cid << 16) | qpair->id);
+	mtx_lock(&admin->lock);
+	if (admin->recovery_state != RECOVERY_NONE ||
+	    TAILQ_EMPTY(&admin->free_tr) || ctrlr->is_resetting ||
+	    ctrlr->is_failed || ctrlr->is_dying) {
+		mtx_unlock(&admin->lock);
+		nvme_free_request(req);
+		return (EBUSY);
+	}
+	_nvme_qpair_submit_request(admin, req);
+	mtx_unlock(&admin->lock);
+	return (0);
+}
+
+static void
+nvme_qpair_timeout(void *arg)
+{
+	struct nvme_qpair *qpair = arg;
+	struct nvme_controller *ctrlr = qpair->ctrlr;
+	struct nvme_tracker *tr;
+	sbintime_t now;
+	uint32_t csts;
+	uint16_t cid;
+	u_int naborts;
+	bool idle;
+
+	mtx_assert(&qpair->recovery, MA_OWNED);
+	mtx_lock(&qpair->lock);
+	if (!qpair->timer_armed || ctrlr->is_failed || ctrlr->is_dying ||
+	    qpair->recovery_state != RECOVERY_NONE) {
 		qpair->timer_armed = false;
+		mtx_unlock(&qpair->lock);
+		return;
+	}
+
+	/* Per-request deadlines need not be in submission order. */
+	now = getsbinuptime();
+	idle = true;
+	TAILQ_FOREACH(tr, &qpair->outstanding_tr, tailq) {
+		if (tr->deadline == SBT_MAX)
+			continue;
+		idle = false;
+		if (now > tr->deadline)
+			break;
+	}
+	if (tr == NULL)
+		goto out;
+
+	csts = nvme_mmio_read_4(ctrlr, csts);
+	if (csts == NVME_GONE || NVMEV(NVME_CSTS_REG_CFS, csts))
+		goto reset;
+
+	/* Drain missed interrupts before deciding which commands expired. */
+	mtx_unlock(&qpair->lock);
+	if (_nvme_qpair_process_completions(qpair))
+		nvme_printf(ctrlr, "completions found without an interrupt\n");
+	mtx_lock(&qpair->lock);
+	now = getsbinuptime();
+	naborts = 0;
+	TAILQ_FOREACH(tr, &qpair->outstanding_tr, tailq) {
+		if (now <= tr->deadline)
+			continue;
+		if (!ctrlr->enable_aborts || tr->abort_sent ||
+		    (qpair->id == 0 && tr->req->cmd.opc == NVME_OPC_ABORT))
+			goto reset;
+
+		/* Bound the work done while excluding interrupt processing. */
+		if (naborts == NVME_MAX_ABORTS_PER_PASS)
+			continue;
+		/* ACL is zero based and shared by all submission queues. */
+		if (atomic_fetchadd_int(&ctrlr->outstanding_aborts, 1) >
+		    ctrlr->cdata.acl) {
+			atomic_subtract_int(&ctrlr->outstanding_aborts, 1);
+			if (tr->req->cb_fn == nvme_completion_poll_cb)
+				goto reset;
+			continue;
+		}
+		naborts++;
+		tr->abort_sent = true;
+		/* Polled commands have a hard ten-second caller limit. */
+		if (tr->req->cb_fn == nvme_completion_poll_cb)
+			tr->deadline = now + SBT_1S;
+		else
+			tr->deadline = now +
+			    ctrlr->admin_timeout_period * SBT_1S;
+		cid = qpair->cid_base + tr->cid;
+		mtx_unlock(&qpair->lock);
+		if (nvme_qpair_abort(qpair, cid) != 0) {
+			atomic_subtract_int(&ctrlr->outstanding_aborts, 1);
+			mtx_lock(&qpair->lock);
+			goto reset;
+		}
+		mtx_lock(&qpair->lock);
+	}
+	goto out;
+
+reset:
+	nvme_printf(ctrlr, "resetting controller after timeout (CSTS %#x)\n",
+	    csts);
+	qpair->recovery_state = RECOVERY_WAITING;
+	nvme_ctrlr_reset(ctrlr);
+out:
+	if (idle || qpair->recovery_state != RECOVERY_NONE) {
+		qpair->timer_armed = false;
+	} else {
+		callout_schedule_sbt(&qpair->timer, SBT_1S / 2, SBT_1S / 2, 0);
 	}
 	mtx_unlock(&qpair->lock);
 }
@@ -1066,6 +1138,7 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 	mtx_assert(&qpair->lock, MA_OWNED);
 
 	req = tr->req;
+	tr->abort_sent = false;
 	qpair->act_tr[tr->cid] = tr;
 	ctrlr = qpair->ctrlr;
 
@@ -1291,6 +1364,7 @@ nvme_admin_qpair_enable(struct nvme_qpair *qpair)
 	struct nvme_tracker		*tr;
 	struct nvme_tracker		*tr_temp;
 
+	mtx_lock(&qpair->recovery);
 	/*
 	 * Manually abort each outstanding admin command.  Do not retry
 	 *  admin commands found here, since they will be left over from
@@ -1307,6 +1381,7 @@ nvme_admin_qpair_enable(struct nvme_qpair *qpair)
 	mtx_lock(&qpair->lock);
 	nvme_qpair_enable(qpair);
 	mtx_unlock(&qpair->lock);
+	mtx_unlock(&qpair->recovery);
 }
 
 void
@@ -1317,6 +1392,7 @@ nvme_io_qpair_enable(struct nvme_qpair *qpair)
 	struct nvme_tracker		*tr_temp;
 	struct nvme_request		*req;
 
+	mtx_lock(&qpair->recovery);
 	/*
 	 * Manually abort each outstanding I/O.  This normally results in a
 	 *  retry, unless the retry count on the associated request has
@@ -1344,6 +1420,7 @@ nvme_io_qpair_enable(struct nvme_qpair *qpair)
 	}
 
 	mtx_unlock(&qpair->lock);
+	mtx_unlock(&qpair->recovery);
 }
 
 static void
@@ -1363,15 +1440,21 @@ void
 nvme_admin_qpair_disable(struct nvme_qpair *qpair)
 {
 
+	mtx_lock(&qpair->recovery);
 	nvme_qpair_disable(qpair);
 	nvme_admin_qpair_abort_aers(qpair);
+	mtx_unlock(&qpair->recovery);
 }
 
 void
 nvme_io_qpair_disable(struct nvme_qpair *qpair)
 {
 
+	if (!mtx_initialized(&qpair->recovery))
+		return;
+	mtx_lock(&qpair->recovery);
 	nvme_qpair_disable(qpair);
+	mtx_unlock(&qpair->recovery);
 }
 
 void
