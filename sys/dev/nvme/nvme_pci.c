@@ -335,14 +335,17 @@ again:
 		ctrlr->msi_count = 0;
 		goto msi;
 	}
-	if (ctrlr->msi_count == 1)
+	if (ctrlr->msi_count == 1) {
+		ctrlr->is_msix = true;
 		return (nvme_ctrlr_setup_shared(ctrlr, 1));
+	}
 	if (ctrlr->msi_count != num_vectors_requested) {
 		pci_release_msi(dev);
 		num_io_queues = ctrlr->msi_count - 1;
 		goto again;
 	}
 
+	ctrlr->is_msix = true;
 	ctrlr->num_io_queues = num_io_queues;
 	return (0);
 

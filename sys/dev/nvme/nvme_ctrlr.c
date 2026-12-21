@@ -160,6 +160,8 @@ nvme_ctrlr_construct_io_qpairs(struct nvme_controller *ctrlr)
 	 * outstanding, hence the "-1" here.
 	 */
 	num_trackers = min(num_trackers, (num_entries-1));
+	if (ctrlr->cdata.maxcmd != 0)
+		num_trackers = min(num_trackers, ctrlr->cdata.maxcmd);
 
 	/*
 	 * Our best estimate for the maximum number of I/Os that we should
@@ -167,7 +169,8 @@ nvme_ctrlr_construct_io_qpairs(struct nvme_controller *ctrlr)
 	 * not a hard limit and will need to be revisited when the upper layers
 	 * of the storage system grows multi-queue support.
 	 */
-	ctrlr->max_hw_pend_io = num_trackers * ctrlr->num_io_queues * 3 / 4;
+	ctrlr->max_hw_pend_io = max(1,
+	    num_trackers * ctrlr->num_io_queues * 3 / 4);
 
 	ctrlr->ioq = malloc(ctrlr->num_io_queues * sizeof(struct nvme_qpair),
 	    M_NVME, M_ZERO | M_WAITOK);
@@ -1218,17 +1221,18 @@ nvme_ctrlr_poll(struct nvme_controller *ctrlr)
 
 /*
  * Poll the single-vector interrupt case: num_io_queues will be 1 and
- * there's only a single vector. While we're polling, we mask further
- * interrupts in the controller.
+ * there's only a single vector. INTMS and INTMC are undefined for MSI-X.
  */
 void
 nvme_ctrlr_shared_handler(void *arg)
 {
 	struct nvme_controller *ctrlr = arg;
 
-	nvme_mmio_write_4(ctrlr, intms, 1);
+	if (!ctrlr->is_msix)
+		nvme_mmio_write_4(ctrlr, intms, 1);
 	nvme_ctrlr_poll(ctrlr);
-	nvme_mmio_write_4(ctrlr, intmc, 1);
+	if (!ctrlr->is_msix)
+		nvme_mmio_write_4(ctrlr, intmc, 1);
 }
 
 static void
@@ -1373,7 +1377,7 @@ nvme_ctrlr_construct(struct nvme_controller *ctrlr, device_t dev)
 	struct make_dev_args	md_args;
 	uint32_t	cap_lo;
 	uint32_t	cap_hi;
-	uint32_t	to, vs, pmrcap;
+	uint32_t	crto, to, vs, pmrcap;
 	uint8_t		mpsmin;
 	int		status, timeout_period;
 
@@ -1430,8 +1434,12 @@ nvme_ctrlr_construct(struct nvme_controller *ctrlr, device_t dev)
 	ctrlr->min_page_size = 1 << (12 + mpsmin);
 
 	/* Get ready timeout value from controller, in units of 500ms. */
-	to = NVME_CAP_LO_TO(cap_lo) + 1;
-	ctrlr->ready_timeout_in_ms = to * 500;
+	to = NVME_CAP_LO_TO(cap_lo);
+	if (NVME_CAP_HI_CRWMS(cap_hi)) {
+		crto = nvme_mmio_read_4(ctrlr, crto);
+		to = max(to, NVME_CRTO_CRWMT(crto));
+	}
+	ctrlr->ready_timeout_in_ms = (to + 1) * 500;
 
 	timeout_period = NVME_ADMIN_TIMEOUT_PERIOD;
 	TUNABLE_INT_FETCH("hw.nvme.admin_timeout_period", &timeout_period);

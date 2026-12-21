@@ -320,6 +320,7 @@ struct nvme_controller {
 
 	bool				is_failed;
 	bool				is_dying;
+	bool				is_msix;
 	STAILQ_HEAD(, nvme_request)	fail_req;
 
 	/* Host Memory Buffer */

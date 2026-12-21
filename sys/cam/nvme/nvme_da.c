@@ -1075,7 +1075,13 @@ ndastart(struct cam_periph *periph, union ccb *start_ccb)
 
 			trim = malloc(sizeof(*trim), M_NVMEDA, M_ZERO | M_NOWAIT);
 			if (trim == NULL) {
+				/*
+				 * GEOM can resubmit the request synchronously
+				 * on ENOMEM and reenter ndastrategy().
+				 */
+				cam_periph_unlock(periph);
 				biofinish(bp, NULL, ENOMEM);
+				cam_periph_lock(periph);
 				xpt_release_ccb(start_ccb);
 				ndaschedule(periph);
 				return;
@@ -1208,7 +1214,8 @@ ndadone(struct cam_periph *periph, union ccb *done_ccb)
 			biodone(bp);
 		} else { /* state == NDA_CCB_TRIM */
 			struct nda_trim_request *trim;
-			struct bio *bp1, *bp2;
+			struct bio *bp;
+			union ccb *ccb;
 			TAILQ_HEAD(, bio) queue;
 
 			trim = nvmeio->ccb_trim;
@@ -1217,33 +1224,28 @@ ndadone(struct cam_periph *periph, union ccb *done_ccb)
 			free(trim, M_NVMEDA);
 
 			/*
-			 * Since we can have multiple trims in flight, we don't
-			 * need to call this here.
-			 * cam_iosched_trim_done(softc->cam_iosched);
+			 * Account for every bio under the periph lock before
+			 * biodone() can free it.  Charge the CCB latency once.
 			 */
-			/*
-			 * The the I/O scheduler that we're finishing the I/O
-			 * so we can keep book. The first one we pass in the CCB
-			 * which has the timing information. The rest we pass in NULL
-			 * so we can keep proper counts.
-			 */
-			bp1 = TAILQ_FIRST(&queue);
-			cam_iosched_bio_complete(softc->cam_iosched, bp1, done_ccb);
+			ccb = done_ccb;
+			TAILQ_FOREACH(bp, &queue, bio_queue) {
+				bp->bio_error = error;
+				if (error != 0) {
+					bp->bio_flags |= BIO_ERROR;
+					bp->bio_resid = bp->bio_bcount;
+				} else
+					bp->bio_resid = 0;
+				cam_iosched_bio_complete(softc->cam_iosched, bp,
+				    ccb);
+				ccb = NULL;
+			}
 			xpt_release_ccb(done_ccb);
 			softc->outstanding_cmds--;
 			ndaschedule(periph);
 			cam_periph_unlock(periph);
-			while ((bp2 = TAILQ_FIRST(&queue)) != NULL) {
-				TAILQ_REMOVE(&queue, bp2, bio_queue);
-				bp2->bio_error = error;
-				if (error != 0) {
-					bp2->bio_flags |= BIO_ERROR;
-					bp2->bio_resid = bp1->bio_bcount;
-				} else
-					bp2->bio_resid = 0;
-				if (bp1 != bp2)
-					cam_iosched_bio_complete(softc->cam_iosched, bp2, NULL);
-				biodone(bp2);
+			while ((bp = TAILQ_FIRST(&queue)) != NULL) {
+				TAILQ_REMOVE(&queue, bp, bio_queue);
+				biodone(bp);
 			}
 		}
 		return;
