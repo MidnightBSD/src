@@ -179,6 +179,18 @@ print_intel_add_smart(const struct nvme_controller_data *cdata __unused, void *b
 	}
 }
 
+static void
+print_intel_marketing_name(const struct nvme_controller_data *cdata __unused,
+    void *buf, uint32_t size)
+{
+	uint8_t name[30];
+
+	nvme_strvis(name, buf, sizeof(name), MIN(size, sizeof(name) - 1));
+	printf("Intel Drive Marketing Name Log\n");
+	printf("==============================\n");
+	printf("%s\n", name);
+}
+
 NVME_LOGPAGE(intel_temp,
     INTEL_LOG_TEMP_STATS,		"intel", "Temperature Stats",
     print_intel_temp_stats,		sizeof(struct intel_log_temp_stats));
@@ -191,3 +203,6 @@ NVME_LOGPAGE(intel_wlat,
 NVME_LOGPAGE(intel_smart,
     INTEL_LOG_ADD_SMART,		"intel", "Extra Health/SMART Data",
     print_intel_add_smart,		DEFAULT_SIZE);
+NVME_LOGPAGE(intel_dmn,
+    INTEL_LOG_DRIVE_MKT_NAME,		"intel", "Drive Marketing Name Log",
+    print_intel_marketing_name,	DEFAULT_SIZE);

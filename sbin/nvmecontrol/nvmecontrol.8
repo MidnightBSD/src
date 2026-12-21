@@ -246,7 +246,7 @@ data associated with that drive.
 .El
 .Ss logpage
 The logpage command knows how to print log pages of various types.
-It also knows about vendor specific log pages from hgst/wdc and intel.
+It also decodes vendor-specific pages from HGST/WDC, Intel, Micron and Samsung.
 Note that some vendors use the same log page numbers for different data.
 .Pp
 .Bl -tag -compact -width "Page 0x00"
@@ -276,6 +276,12 @@ Wite latency stats (Intel)
 Temperature stats (Intel)
 .It Dv Page 0xca
 Advanced SMART information (Intel)
+.It Dv Page 0xca
+Vendor unique SMART information (Micron)
+.It Dv Page 0xca
+Extended SMART information (Samsung)
+.It Dv Page 0xdd
+Drive marketing name (Intel)
 .El
 .Pp
 Specifying
@@ -703,6 +709,13 @@ SMART/Health Information Log (ID=2), and Firmware Slot Log (ID=3).
 .Pp
 Display a human-readable summary of the nvme0's wdc-specific advanced
 SMART data.
+.Pp
+.Dl nvmecontrol logpage -p 0xca -v samsung nvme0
+.Pp
+Decode the Samsung extended SMART log.
+Use
+.Fl v Cm micron
+for the Micron format of the same page.
 .Pp
 .Dl nvmecontrol logpage -p 1 -x nvme0
 .Pp
