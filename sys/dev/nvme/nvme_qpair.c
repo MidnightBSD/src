@@ -1061,7 +1061,7 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 {
 	struct nvme_request	*req;
 	struct nvme_controller	*ctrlr;
-	int timeout;
+	sbintime_t timeout;
 
 	mtx_assert(&qpair->lock, MA_OWNED);
 
@@ -1069,14 +1069,18 @@ nvme_qpair_submit_tracker(struct nvme_qpair *qpair, struct nvme_tracker *tr)
 	qpair->act_tr[tr->cid] = tr;
 	ctrlr = qpair->ctrlr;
 
-	if (req->timeout) {
+	if (req->timeout_ms != NVME_TIMEOUT_NONE) {
 		if (req->cb_fn == nvme_completion_poll_cb)
-			timeout = 1;
-		else if (qpair->id == 0)
-			timeout = ctrlr->admin_timeout_period;
+			timeout = SBT_1S;
+		else if (req->timeout_ms != NVME_TIMEOUT_DEFAULT)
+			timeout = mstosbt(req->timeout_ms);
+		else if (qpair->id != 0)
+			timeout = ctrlr->timeout_period * SBT_1S;
+		else if (req->cmd.opc == NVME_OPC_FORMAT_NVM)
+			timeout = ctrlr->format_timeout_period * SBT_1S;
 		else
-			timeout = ctrlr->timeout_period;
-		tr->deadline = getsbinuptime() + timeout * SBT_1S;
+			timeout = ctrlr->admin_timeout_period * SBT_1S;
+		tr->deadline = getsbinuptime() + timeout;
 		if (!qpair->timer_armed) {
 			qpair->timer_armed = true;
 			callout_reset_sbt_on(&qpair->timer, SBT_1S / 2, SBT_1S / 2,

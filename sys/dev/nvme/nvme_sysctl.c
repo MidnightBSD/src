@@ -143,12 +143,9 @@ nvme_sysctl_timeout_period(SYSCTL_HANDLER_ARGS)
 	if (error || (req->newptr == NULL))
 		return (error);
 
-	if (newval > NVME_MAX_TIMEOUT_PERIOD ||
-	    newval < NVME_MIN_TIMEOUT_PERIOD) {
+	if (newval > (uint32_t)arg2 || newval < NVME_MIN_TIMEOUT_PERIOD)
 		return (EINVAL);
-	} else {
-		*ptr = newval;
-	}
+	*ptr = newval;
 
 	return (0);
 }
@@ -339,13 +336,21 @@ nvme_sysctl_initialize_ctrlr(struct nvme_controller *ctrlr)
 
 	SYSCTL_ADD_PROC(ctrlr_ctx, ctrlr_list, OID_AUTO,
 	    "admin_timeout_period", CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE,
-	    &ctrlr->admin_timeout_period, 0, nvme_sysctl_timeout_period, "IU",
+	    &ctrlr->admin_timeout_period, NVME_MAX_TIMEOUT_PERIOD,
+	    nvme_sysctl_timeout_period, "IU",
 	    "Timeout period for Admin queue (in seconds)");
 
 	SYSCTL_ADD_PROC(ctrlr_ctx, ctrlr_list, OID_AUTO,
 	    "timeout_period", CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE,
-	    &ctrlr->timeout_period, 0, nvme_sysctl_timeout_period, "IU",
+	    &ctrlr->timeout_period, NVME_MAX_TIMEOUT_PERIOD,
+	    nvme_sysctl_timeout_period, "IU",
 	    "Timeout period for I/O queues (in seconds)");
+
+	SYSCTL_ADD_PROC(ctrlr_ctx, ctrlr_list, OID_AUTO,
+	    "format_timeout_period", CTLTYPE_UINT | CTLFLAG_RW | CTLFLAG_MPSAFE,
+	    &ctrlr->format_timeout_period, NVME_MAX_FORMAT_TIMEOUT_PERIOD,
+	    nvme_sysctl_timeout_period, "IU",
+	    "Timeout period for Format NVM commands (in seconds)");
 
 	SYSCTL_ADD_PROC(ctrlr_ctx, ctrlr_list, OID_AUTO,
 	    "num_cmds", CTLTYPE_S64 | CTLFLAG_RD | CTLFLAG_MPSAFE,
