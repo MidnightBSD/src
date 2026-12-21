@@ -93,6 +93,13 @@ static struct _pcsid
 	{ 0xa821144d,		0, 0, "Samsung PM1725", QUIRK_DELAY_B4_CHK_RDY },
 	{ 0xa822144d,		0, 0, "Samsung PM1725a", QUIRK_DELAY_B4_CHK_RDY },
 	{ 0x07f015ad,		0, 0, "VMware NVMe Controller" },
+	{ 0x2003106b,		0, 0, "Apple S3X NVMe Controller",
+	    QUIRK_APPLE_NO_ASYNC_EVENT | QUIRK_APPLE_S3X_NS1_ONLY |
+	    QUIRK_PCIE_FLR_ON_FATAL },
+	{ 0x2005106b,		0, 0, "Apple ANS2 NVMe Controller (T2)",
+	    QUIRK_APPLE_IDENTIFY_CNS_BROKEN | QUIRK_APPLE_SHARED_CID_SPACE |
+	    QUIRK_APPLE_NO_ASYNC_EVENT | QUIRK_APPLE_SINGLE_VECTOR |
+	    QUIRK_APPLE_128_BYTE_SQES },
 	{ 0x00000000,		0, 0, NULL  }
 };
 
@@ -213,9 +220,16 @@ nvme_pci_attach(device_t dev)
 		goto bad;
 	pci_enable_busmaster(dev);
 	status = nvme_ctrlr_setup_interrupts(ctrlr);
-	if (status != 0)
+	if (status != 0) {
+		pci_disable_busmaster(dev);
 		goto bad;
-	return nvme_attach(dev);
+	}
+	status = nvme_attach(dev);
+	if (status == 0)
+		return (0);
+	/* nvme_attach() has already released the controller resources. */
+	pci_disable_busmaster(dev);
+	goto release_msi;
 bad:
 	if (ctrlr->resource != NULL) {
 		bus_release_resource(dev, SYS_RES_MEMORY,
@@ -232,17 +246,15 @@ bad:
 		    ctrlr->msix_pba_resource_id, ctrlr->msix_pba_resource);
 	}
 
-	if (ctrlr->tag)
-		bus_teardown_intr(dev, ctrlr->res, ctrlr->tag);
-
 	if (ctrlr->res)
 		bus_release_resource(dev, SYS_RES_IRQ,
 		    rman_get_rid(ctrlr->res), ctrlr->res);
 
+release_msi:
 	if (ctrlr->msi_count > 0)
 		pci_release_msi(dev);
 
-	return status;
+	return (status);
 }
 
 static int
@@ -261,8 +273,6 @@ nvme_pci_detach(device_t dev)
 static int
 nvme_ctrlr_setup_shared(struct nvme_controller *ctrlr, int rid)
 {
-	int error;
-
 	ctrlr->num_io_queues = 1;
 	ctrlr->rid = rid;
 	ctrlr->res = bus_alloc_resource_any(ctrlr->dev, SYS_RES_IRQ,
@@ -270,14 +280,6 @@ nvme_ctrlr_setup_shared(struct nvme_controller *ctrlr, int rid)
 	if (ctrlr->res == NULL) {
 		nvme_printf(ctrlr, "unable to allocate shared interrupt\n");
 		return (ENOMEM);
-	}
-
-	error = bus_setup_intr(ctrlr->dev, ctrlr->res,
-	    INTR_TYPE_MISC | INTR_MPSAFE, NULL, nvme_ctrlr_shared_handler,
-	    ctrlr, &ctrlr->tag);
-	if (error) {
-		nvme_printf(ctrlr, "unable to setup shared interrupt\n");
-		return (error);
 	}
 
 	return (0);
@@ -297,6 +299,15 @@ nvme_ctrlr_setup_interrupts(struct nvme_controller *ctrlr)
 	TUNABLE_INT_FETCH("hw.nvme.force_intx", &force_intx);
 	if (force_intx)
 		return (nvme_ctrlr_setup_shared(ctrlr, 0));
+
+	if (ctrlr->quirks & QUIRK_APPLE_SINGLE_VECTOR) {
+		num_vectors_requested = 1;
+		if (pci_alloc_msi(dev, &num_vectors_requested) == 0) {
+			ctrlr->msi_count = num_vectors_requested;
+			return (nvme_ctrlr_setup_shared(ctrlr, 1));
+		}
+		return (nvme_ctrlr_setup_shared(ctrlr, 0));
+	}
 
 	if (pci_msix_count(dev) == 0)
 		goto msi;

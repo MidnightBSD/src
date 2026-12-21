@@ -57,7 +57,7 @@ nvme_dump_queue(struct nvme_qpair *qpair)
 	struct nvme_command *cmd;
 	int i;
 
-	printf("id:%04Xh phase:%d\n", qpair->id, qpair->phase);
+	printf("id:%04Xh phase:%u\n", qpair->id, qpair->phase);
 
 	printf("Completion queue:\n");
 	for (i = 0; i < qpair->num_entries; i++) {
@@ -68,7 +68,7 @@ nvme_dump_queue(struct nvme_qpair *qpair)
 
 	printf("Submission queue:\n");
 	for (i = 0; i < qpair->num_entries; i++) {
-		cmd = &qpair->cmd[i];
+		cmd = nvme_qpair_sqe(qpair, i);
 		printf("%05d: ", i);
 		nvme_dump_command(cmd);
 	}

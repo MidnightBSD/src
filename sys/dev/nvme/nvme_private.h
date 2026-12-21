@@ -182,6 +182,8 @@ struct nvme_qpair {
 
 	uint32_t		num_entries;
 	uint32_t		num_trackers;
+	uint16_t		cid_base;	/* First hardware command ID */
+	uint8_t			sqe_shift;	/* 64-byte units */
 	uint32_t		sq_tdbl_off;
 	uint32_t		cq_hdbl_off;
 
@@ -242,6 +244,13 @@ struct nvme_controller {
 #define	QUIRK_DISABLE_TIMEOUT	2		/* Disable broken completion timeout feature */
 #define	QUIRK_INTEL_ALIGNMENT	4		/* Pre NVMe 1.3 performance alignment */
 #define QUIRK_AHCI		8		/* Attached via AHCI redirect */
+#define QUIRK_APPLE_IDENTIFY_CNS_BROKEN	0x10
+#define QUIRK_APPLE_SHARED_CID_SPACE	0x20
+#define QUIRK_APPLE_NO_ASYNC_EVENT	0x40
+#define QUIRK_APPLE_SINGLE_VECTOR	0x80
+#define QUIRK_APPLE_S3X_NS1_ONLY		0x200
+#define QUIRK_APPLE_128_BYTE_SQES	0x400
+#define QUIRK_PCIE_FLR_ON_FATAL		0x800
 
 	bus_space_tag_t		bus_tag;
 	bus_space_handle_t	bus_handle;
@@ -338,6 +347,52 @@ struct nvme_controller {
 	struct nvme_hmb_desc		*hmb_desc_vaddr;
 	uint64_t			hmb_desc_paddr;
 };
+
+static inline uint32_t
+nvme_ctrlr_num_namespaces(const struct nvme_controller *ctrlr)
+{
+	uint32_t nn;
+
+	nn = min(ctrlr->cdata.nn, NVME_MAX_NAMESPACES);
+	if (ctrlr->quirks & QUIRK_APPLE_S3X_NS1_ONLY)
+		nn = min(nn, 1);
+	return (nn);
+}
+
+/* Apply the same firmware restrictions to CAM and native passthrough. */
+static inline bool
+nvme_ctrlr_cmd_supported(const struct nvme_controller *ctrlr,
+    const struct nvme_command *cmd, uint32_t nsid, bool admin)
+{
+	uint8_t cns;
+
+	if (!admin)
+		return ((ctrlr->quirks & QUIRK_APPLE_S3X_NS1_ONLY) == 0 ||
+		    nsid == 1);
+	if (cmd->opc != NVME_OPC_IDENTIFY)
+		return (true);
+	cns = le32toh(cmd->cdw10) & 0xff;
+	if ((ctrlr->quirks & QUIRK_APPLE_IDENTIFY_CNS_BROKEN) && cns > 1)
+		return (false);
+	if ((ctrlr->quirks & QUIRK_APPLE_S3X_NS1_ONLY) && cns == 0)
+		return (nsid == 1);
+	return (true);
+}
+
+/* CC.IOSQES is log2 of the I/O submission entry size in bytes. */
+static inline uint8_t
+nvme_ctrlr_io_sqes(const struct nvme_controller *ctrlr)
+{
+
+	return ((ctrlr->quirks & QUIRK_APPLE_128_BYTE_SQES) ? 7 : 6);
+}
+
+static inline struct nvme_command *
+nvme_qpair_sqe(struct nvme_qpair *qpair, uint32_t idx)
+{
+
+	return (&qpair->cmd[idx << qpair->sqe_shift]);
+}
 
 #define nvme_mmio_offsetof(reg)						       \
 	offsetof(struct nvme_registers, reg)

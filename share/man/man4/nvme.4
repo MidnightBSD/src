@@ -31,7 +31,7 @@
 .\"
 .\" Author: Jim Harris <jimharris@FreeBSD.org>
 .\"
-.Dd June 6, 2020
+.Dd December 20, 2026
 .Dt NVME 4
 .Os
 .Sh NAME
@@ -87,6 +87,13 @@ the format
 .Pa /dev/nvmeXnsY .
 Note that the NVM Express specification starts numbering namespaces at 1,
 not 0, and this driver follows that convention.
+.Pp
+On Apple S3X controllers, the driver exposes only namespace 1.
+Other namespaces are reserved for internal use.
+Apple ANS2 controllers on T2 systems use a single I/O queue and support
+only the Identify Namespace and Identify Controller forms of the Identify
+command.
+The driver disables asynchronous event requests on both controllers.
 .Sh CONFIGURATION
 By default,
 .Nm
@@ -177,7 +184,6 @@ The old behavior may be restored in the kernel config file with
 .Bd -literal -offset indent
 .Cd options NVME_2X_RESET
 .Ed
-.Pp
 .Sh SYSCTL VARIABLES
 The following controller-level sysctls are currently implemented:
 .Bl -tag -width indent

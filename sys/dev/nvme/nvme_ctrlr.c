@@ -43,6 +43,7 @@
 #include <sys/endian.h>
 #include <machine/stdarg.h>
 #include <vm/vm.h>
+#include <dev/pci/pcivar.h>
 
 #include "nvme_private.h"
 
@@ -148,6 +149,10 @@ nvme_ctrlr_construct_io_qpairs(struct nvme_controller *ctrlr)
 	mqes = NVME_CAP_LO_MQES(cap_lo);
 	num_entries = min(num_entries, mqes + 1);
 	num_entries = min(num_entries, max_entries);
+	if (ctrlr->quirks & QUIRK_APPLE_SHARED_CID_SPACE)
+		num_entries = min(num_entries, NVME_ADMIN_ENTRIES);
+	if (num_entries < 2)
+		return (EINVAL);
 
 	num_trackers = NVME_IO_TRACKERS;
 	TUNABLE_INT_FETCH("hw.nvme.io_trackers", &num_trackers);
@@ -162,6 +167,10 @@ nvme_ctrlr_construct_io_qpairs(struct nvme_controller *ctrlr)
 	num_trackers = min(num_trackers, (num_entries-1));
 	if (ctrlr->cdata.maxcmd != 0)
 		num_trackers = min(num_trackers, ctrlr->cdata.maxcmd);
+	/* The T2 has one command ID table shared by both queues. */
+	if (ctrlr->quirks & QUIRK_APPLE_SHARED_CID_SPACE)
+		num_trackers = min(num_trackers,
+		    NVME_ADMIN_ENTRIES - ctrlr->adminq.num_trackers);
 
 	/*
 	 * Our best estimate for the maximum number of I/Os that we should
@@ -386,7 +395,7 @@ nvme_ctrlr_enable(struct nvme_controller *ctrlr)
 	cc |= 0 << NVME_CC_REG_CSS_SHIFT;
 	cc |= 0 << NVME_CC_REG_AMS_SHIFT;
 	cc |= 0 << NVME_CC_REG_SHN_SHIFT;
-	cc |= 6 << NVME_CC_REG_IOSQES_SHIFT; /* SQ entry size == 64 == 2^6 */
+	cc |= nvme_ctrlr_io_sqes(ctrlr) << NVME_CC_REG_IOSQES_SHIFT;
 	cc |= 4 << NVME_CC_REG_IOCQES_SHIFT; /* CQ entry size == 16 == 2^4 */
 
 	/* This evaluates to 0, which is according to spec. */
@@ -424,11 +433,28 @@ nvme_ctrlr_hw_reset(struct nvme_controller *ctrlr)
 
 	nvme_ctrlr_disable_qpairs(ctrlr);
 
-	err = nvme_ctrlr_disable(ctrlr);
-	if (err != 0)
-		return err;
+	if (ctrlr->quirks & QUIRK_PCIE_FLR_ON_FATAL) {
+		uint32_t csts;
+		bool reset;
 
-	err = nvme_ctrlr_enable(ctrlr);
+		csts = nvme_mmio_read_4(ctrlr, csts);
+		if (csts != NVME_GONE && NVMEV(NVME_CSTS_REG_CFS, csts)) {
+			pci_save_state(ctrlr->dev);
+			reset = pcie_flr(ctrlr->dev, 1000, true);
+			pci_restore_state(ctrlr->dev);
+			nvme_ctrlr_devctl_log(ctrlr,
+			    reset ? "FLR_COMPLETED" : "FLR_FAILED",
+			    "csts=0x%08x", csts);
+			if (!reset) {
+				nvme_printf(ctrlr, "PCIe FLR failed\n");
+				TSEXIT();
+				return (ENXIO);
+			}
+		}
+	}
+	err = nvme_ctrlr_disable(ctrlr);
+	if (err == 0)
+		err = nvme_ctrlr_enable(ctrlr);
 	TSEXIT();
 	return (err);
 }
@@ -585,7 +611,7 @@ nvme_ctrlr_construct_namespaces(struct nvme_controller *ctrlr)
 	struct nvme_namespace	*ns;
 	uint32_t 		i;
 
-	for (i = 0; i < min(ctrlr->cdata.nn, NVME_MAX_NAMESPACES); i++) {
+	for (i = 0; i < nvme_ctrlr_num_namespaces(ctrlr); i++) {
 		ns = &ctrlr->ns[i];
 		/* nvme_notify() skips namespaces with zero size. */
 		if (nvme_ns_construct(ns, i + 1, ctrlr) != 0)
@@ -753,8 +779,9 @@ nvme_ctrlr_async_event_log_page_cb(void *arg, const struct nvme_completion *cpl)
 		    !nvme_use_nvd) {
 			nsl = (struct nvme_ns_list *)aer->log_page_buffer;
 			for (i = 0; i < nitems(nsl->ns) && nsl->ns[i] != 0; i++) {
-				if (nsl->ns[i] > NVME_MAX_NAMESPACES)
-					break;
+				if (nsl->ns[i] >
+				    nvme_ctrlr_num_namespaces(aer->ctrlr))
+					continue;
 				nvme_notify_ns(aer->ctrlr, nsl->ns[i]);
 			}
 		}
@@ -842,6 +869,11 @@ nvme_ctrlr_configure_aer(struct nvme_controller *ctrlr)
 	struct nvme_completion_poll_status	status;
 	struct nvme_async_event_request		*aer;
 	uint32_t				i;
+
+	if (ctrlr->quirks & QUIRK_APPLE_NO_ASYNC_EVENT) {
+		ctrlr->num_aers = 0;
+		return;
+	}
 
 	ctrlr->async_event_config = NVME_CRIT_WARN_ST_AVAILABLE_SPARE |
 	    NVME_CRIT_WARN_ST_DEVICE_RELIABILITY |
@@ -1267,6 +1299,8 @@ nvme_ctrlr_passthrough_cmd(struct nvme_controller *ctrlr,
 	struct buf		*buf = NULL;
 	int			ret = 0;
 
+	if (!nvme_ctrlr_cmd_supported(ctrlr, &pt->cmd, nsid, is_admin_cmd))
+		return (EINVAL);
 	if (pt->len > 0) {
 		if (pt->len > ctrlr->max_xfer_size) {
 			nvme_printf(ctrlr, "pt->len (%d) "
@@ -1465,6 +1499,17 @@ nvme_ctrlr_construct(struct nvme_controller *ctrlr, device_t dev)
 	if (nvme_ctrlr_construct_admin_qpair(ctrlr) != 0)
 		return (ENXIO);
 
+	/* A shared interrupt can poll the admin queue immediately. */
+	if (ctrlr->res != NULL && (ctrlr->quirks & QUIRK_AHCI) == 0) {
+		status = bus_setup_intr(dev, ctrlr->res,
+		    INTR_TYPE_MISC | INTR_MPSAFE, NULL,
+		    nvme_ctrlr_shared_handler, ctrlr, &ctrlr->tag);
+		if (status != 0) {
+			nvme_printf(ctrlr, "shared IRQ setup failed\n");
+			return (status);
+		}
+	}
+
 	/*
 	 * Create 2 threads for the taskqueue. The reset thread will block when
 	 * it detects that the controller has failed until all I/O has been
@@ -1538,6 +1583,11 @@ nvme_ctrlr_destruct(struct nvme_controller *ctrlr, device_t dev)
 			nvme_ctrlr_delete_qpairs(ctrlr);
 		}
 		nvme_ctrlr_hmb_free(ctrlr);
+	}
+	/* The shared handler must stop polling before queues are freed. */
+	if (ctrlr->tag != NULL) {
+		bus_teardown_intr(dev, ctrlr->res, ctrlr->tag);
+		ctrlr->tag = NULL;
 	}
 	if (ctrlr->ioq != NULL) {
 		for (i = 0; i < ctrlr->num_io_queues; i++)
