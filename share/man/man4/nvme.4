@@ -31,7 +31,7 @@
 .\"
 .\" Author: Jim Harris <jimharris@FreeBSD.org>
 .\"
-.Dd December 20, 2026
+.Dd December 21, 2026
 .Dt NVME 4
 .Os
 .Sh NAME
@@ -143,6 +143,19 @@ hw.nvme.hmb_max
 .Ed
 .Pp
 The default value is 5% of physical memory size per device.
+.Pp
+By default, the driver uses the arbitration burst recommended by the
+controller when it reports a nonzero value.
+Apple S3X and ANS2 controllers retain their defaults because using their
+recommendations can stall I/O.
+To override the recommendation for all controllers, including these Apple
+devices, set
+.Va hw.nvme.arb_burst
+in
+.Xr loader.conf 5 .
+Values 0 through 6 select bursts of 1, 2, 4, 8, 16, 32 or 64 commands.
+A value of 7 removes the limit.
+The default is \-1.
 .Pp
 On controllers that support the Timestamp feature, the driver sets the
 controller clock to system time once the root file system is mounted

@@ -31,6 +31,7 @@
 #include <sys/bus.h>
 #include <sys/conf.h>
 #include <sys/module.h>
+#include <sys/proc.h>
 
 #include <vm/uma.h>
 
@@ -75,8 +76,21 @@ int
 nvme_shutdown(device_t dev)
 {
 	struct nvme_controller	*ctrlr;
+	uint32_t		csts;
 
 	ctrlr = DEVICE2SOFTC(dev);
+	if (ctrlr->resource == NULL || ctrlr->is_dying)
+		return (0);
+	csts = nvme_mmio_read_4(ctrlr, csts);
+	if (csts == NVME_GONE)
+		return (0);
+
+	/* Delete I/O queues before CC.SHN while admin completions can run. */
+	if (ctrlr->is_initialized && !ctrlr->is_failed &&
+	    !ctrlr->is_resetting && !SCHEDULER_STOPPED() &&
+	    NVMEV(NVME_CSTS_REG_RDY, csts) && !NVMEV(NVME_CSTS_REG_CFS, csts) &&
+	    NVME_CSTS_GET_SHST(csts) == NVME_SHST_NORMAL)
+		nvme_ctrlr_delete_qpairs(ctrlr);
 	nvme_ctrlr_shutdown(ctrlr);
 
 	return (0);

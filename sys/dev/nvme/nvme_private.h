@@ -258,6 +258,7 @@ struct nvme_controller {
 #define QUIRK_APPLE_S3X_NS1_ONLY		0x200
 #define QUIRK_APPLE_128_BYTE_SQES	0x400
 #define QUIRK_PCIE_FLR_ON_FATAL		0x800
+#define QUIRK_IGNORE_RAB		0x2000
 
 	bus_space_tag_t		bus_tag;
 	bus_space_handle_t	bus_handle;
@@ -479,6 +480,7 @@ void	nvme_completion_poll_cb(void *arg, const struct nvme_completion *cpl);
 int	nvme_ctrlr_construct(struct nvme_controller *ctrlr, device_t dev);
 void	nvme_ctrlr_destruct(struct nvme_controller *ctrlr, device_t dev);
 void	nvme_ctrlr_shutdown(struct nvme_controller *ctrlr);
+int	nvme_ctrlr_delete_qpairs(struct nvme_controller *ctrlr);
 void	nvme_ctrlr_reset(struct nvme_controller *ctrlr);
 /* ctrlr defined as void * to allow use with config_intrhook. */
 void	nvme_ctrlr_start_config_hook(void *ctrlr_arg);
