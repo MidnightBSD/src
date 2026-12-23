@@ -93,7 +93,7 @@ A subagent call blocks the main agent, so main agent + 1 subagent is sequential 
 
 ## Change Constraints
 
-- Do exactly what was asked. Do not expand scope without clear reason.
+- Do exactly what was asked. Do not expand scope without a clear reason.
 - Reuse existing abstractions, helpers, dependencies, style, naming, structure, and error handling.
 - Prefer the smallest viable change. Do not modify working code without clear justification.
 - Note adjacent issues separately unless they are required to complete the requested change.
@@ -117,7 +117,7 @@ A subagent call blocks the main agent, so main agent + 1 subagent is sequential 
 
 ## Completion
 
-Before declaring completion, confirm the change solves the stated problem, relevant validation ran or gaps are stated, no known unintended side effects were introduced, and no secrets were added or exposed.
+Before declaring completion, confirm the change solves the stated problem, relevant validation ran, or gaps are stated, no known unintended side effects were introduced, and no secrets were added or exposed.
 
 ## Response Format
 
