@@ -39,7 +39,11 @@ if [ "$1" = "-b" ]; then
 	BASEBITSDIR="$4"
 
 	# Make an EFI system partition.
-	espfilename=$(mktemp /tmp/efiboot.XXXXXX)
+	# Keep all temporary images private to this invocation.
+	tmpdir=$(mktemp -d /tmp/isoimage.XXXXXX)
+	trap 'rm -rf "$tmpdir"' EXIT
+	trap 'exit 1' HUP INT TERM
+	espfilename="$tmpdir/efiboot.img"
 	# ESP file size in KB.
 	espsize="2048"
 	make_esp_file ${espfilename} ${espsize} ${BASEBITSDIR}/boot/loader.efi
@@ -64,7 +68,6 @@ publisher="The MidnightBSD Project.  https://www.MidnightBSD.org/"
 echo "/dev/iso9660/$LABEL / cd9660 ro 0 0" > "$BASEBITSDIR/etc/fstab"
 $MAKEFS -t cd9660 $bootable -o rockridge -o label="$LABEL" -o publisher="$publisher" "$NAME" "$@"
 rm -f "$BASEBITSDIR/etc/fstab"
-rm -f ${espfilename}
 
 if [ "$bootable" != "" ]; then
 	# Look for the EFI System Partition image we dropped in the ISO image.
@@ -84,9 +87,8 @@ if [ "$bootable" != "" ]; then
 	$MKIMG -s gpt \
 	    --capacity $imgsize \
 	    $espparam \
-	    -o efi.img
+	    -o "$tmpdir/efi.img"
 
 	# Drop the GPT into the System Area of the ISO.
-	dd if=efi.img of="$NAME" bs=32k count=1 conv=notrunc
-	rm -f efi.img
+	dd if="$tmpdir/efi.img" of="$NAME" bs=32k count=1 conv=notrunc
 fi

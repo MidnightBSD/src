@@ -120,7 +120,8 @@ CLEANFILES+=	${I}.xz
 .if defined(WITH_DVD) && !empty(WITH_DVD)
 CLEANFILES+=	pkg-stage
 .endif
-CLEANDIRS=	dist ftp disc1 bootonly dvd live-base live-build
+CLEANDIRS=	dist ftp disc1 bootonly dvd live-base live-build \
+		disc1-disc1 disc1-memstick bootonly-bootonly bootonly-memstick
 CLEANFILES+=	live.iso live-stage
 beforeclean:
 	chflags -R noschg .
@@ -245,10 +246,8 @@ live-stage: live-base ${.CURDIR}/gui/live-stage.sh ${.CURDIR}/gui/live-rc
 
 live.iso: live-stage
 	${MAKE} -C ${.CURDIR}/gui install DESTDIR=${.OBJDIR}/live-base
-# mkisoimages.sh creates hybrid.img in its working directory.
-	mkdir -p live-build
-	cd live-build && sh ${.CURDIR}/amd64/mkisoimages.sh -b \
-	    ${VOLUME_LABEL}_LIVE ../${.TARGET} ../live-base ${XTRADIR}
+	sh ${.CURDIR}/amd64/mkisoimages.sh -b \
+	    ${VOLUME_LABEL}_LIVE ${.TARGET} live-base ${XTRADIR}
 .else
 live.iso:
 	@echo "Live media requires a native amd64 build with packages enabled." >&2
@@ -257,23 +256,30 @@ live.iso:
 
 liveiso: live.iso
 
+# ISO and memstick builders write different fstab files into their roots.
+# Copy the common installer trees before either builder can modify them.
+.for _root in disc1 bootonly
+${_root}-${_root} ${_root}-memstick: ${_root} ${.CURDIR}/scripts/copy-media-tree.sh
+	sh ${.CURDIR}/scripts/copy-media-tree.sh ${_root} ${.TARGET}
+.endfor
+
 release.iso: disc1.iso
-disc1.iso: disc1
-	sh ${.CURDIR}/${TARGET}/mkisoimages.sh -b ${VOLUME_LABEL}_CD ${.TARGET} disc1 ${XTRADIR}
+disc1.iso: disc1-disc1
+	sh ${.CURDIR}/${TARGET}/mkisoimages.sh -b ${VOLUME_LABEL}_CD ${.TARGET} disc1-disc1 ${XTRADIR}
 
 dvd1.iso: pkg-stage
 	sh ${.CURDIR}/${TARGET}/mkisoimages.sh -b ${VOLUME_LABEL}_DVD ${.TARGET} dvd ${XTRADIR}
 
-bootonly.iso: bootonly
-	sh ${.CURDIR}/${TARGET}/mkisoimages.sh -b ${VOLUME_LABEL}_BO ${.TARGET} bootonly ${XTRADIR}
+bootonly.iso: bootonly-bootonly
+	sh ${.CURDIR}/${TARGET}/mkisoimages.sh -b ${VOLUME_LABEL}_BO ${.TARGET} bootonly-bootonly ${XTRADIR}
 
 memstick: memstick.img
-memstick.img: disc1
-	sh ${.CURDIR}/${TARGET}/make-memstick.sh disc1 ${.TARGET}
+memstick.img: disc1-memstick
+	sh ${.CURDIR}/${TARGET}/make-memstick.sh disc1-memstick ${.TARGET}
 
 mini-memstick: mini-memstick.img
-mini-memstick.img: bootonly
-	sh ${.CURDIR}/${TARGET}/make-memstick.sh bootonly ${.TARGET}
+mini-memstick.img: bootonly-memstick
+	sh ${.CURDIR}/${TARGET}/make-memstick.sh bootonly-memstick ${.TARGET}
 
 packagesystem: base.txz kernel.txz ${EXTRA_PACKAGES}
 	sh ${.CURDIR}/scripts/make-manifest.sh *.txz > MANIFEST
