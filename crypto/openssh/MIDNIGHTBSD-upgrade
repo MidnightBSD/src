@@ -7,13 +7,13 @@
 
 01) Download the OpenSSH-portable release tarball and detached signature:
 
-    https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
-    https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz.asc
+    https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.7p2.tar.gz
+    https://ftp.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.7p2.tar.gz.asc
 
     Verify the release signing key against the upstream release announcement
     before trusting it, then verify both the signature and tarball:
 
-    $ gpg --verify openssh-10.6p2.tar.gz.asc openssh-10.6p2.tar.gz
+    $ gpg --verify openssh-10.7p2.tar.gz.asc openssh-10.7p2.tar.gz
 
 02) Unpack the verified archive outside the source worktrees.  Import the
     complete tarball into vendor/openssh, preserving the worktree's .git
@@ -23,7 +23,7 @@
 
 03) Commit the vendor import and create the annotated release tag:
 
-    vendor/openssh/10.6p2
+    vendor/openssh/10.7p2
 
     Include the required DCO sign-off and AI assistance trailer when
     applicable.  Push only after approval.
@@ -208,10 +208,48 @@
    ssh-mldsa44-ed25519 is added to the default CA signature
    algorithms; it depends on USE_MLDSA (defines.h), not on OpenSSL.
 
+13) OpenSSH 10.7p2 integration
+
+   a) Upstream published one tarball as both 10.7p1 and 10.7p2; it
+      identifies itself as 10.7p2 and unpacks to openssh-10.7p1/.
+
+   b) Add ssh-mldsa-ecdsa.c to secure/lib/libssh/Makefile.  The bundled
+      libasr (openbsd-compat/libasr, --with-asr) is not built.
+
+   c) sftp-glob.c now needs GLOB_KEEPSTAT, which only the bundled glob
+      provides.  As upstream's configure does, keep the one-line wrapper
+      openbsd-compat/include/glob.h (it includes openbsd-compat/glob.h;
+      upstream's .gitignore covers it, so add it with "git add -f") and
+      put that directory on scp's include path in
+      secure/usr.bin/scp/Makefile.  Do not add all of openbsd-compat
+      there: its fnmatch.h is empty when HAVE_FNMATCH_H is defined and
+      scp.c needs the system one.  Rebuild scp from clean after changing
+      its CFLAGS; scp.c and sftp-glob.c must agree on glob_t.
+
+   d) Upstream renamed --with-ldns to --with-experimental-ldns and warns
+      that the LDNS integration allows configuration-dependent host
+      impersonation.  The native build still selects LDNS through
+      MK_LDNS (secure/ssh.mk); VerifyHostKeyDNS stays off by default.
+
+   e) config.h on this branch carries definitions that a plain
+      midnightbsd-configure.sh run does not produce (BROKEN_GLOB,
+      LOCKED_PASSWD_PREFIX, SSH_TUN_FREEBSD, SANDBOX_SKIP_RLIMIT_NOFILE,
+      XAUTH_PATH and the i386 SIZEOF_TIME_T guard, with DISABLE_LASTLOG
+      unset).  Regenerate, then keep those and take only the new
+      definitions.  HAVE_ATTRIBUTE__NONSTRING__ stays undefined for the
+      branch compiler.
+
+   f) Conflicts: sftp-common.c (HAVE_UTIL_H guard) and sshd_config.5
+      (local defaults).  ssh-keygen.1 follows upstream: the default key
+      type is now ECDSA P-384.
+
+   g) sshd(8) now also loads /etc/ssh/ssh_host_mldsa87_p384_key by
+      default.  libexec/rc/rc.d/sshd does not generate that key.
+
    Notes:
-   - Last imported: 10.6p2 (2026-11-05)
+   - Last imported: 10.7p2 (2026-12-28)
    - Vendor branch: vendor/openssh
-   - Vendor tag: vendor/openssh/10.6p2
+   - Vendor tag: vendor/openssh/10.7p2
    - In-tree prefix: crypto/openssh
    - Vendor contents: complete upstream portable release tarball
    - Master exclusions: .github/, configure, config.h.in, *.0

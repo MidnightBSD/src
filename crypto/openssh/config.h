@@ -204,6 +204,9 @@
 /* Define to 1 if you have the 'arc4random_uniform' function. */
 #define HAVE_ARC4RANDOM_UNIFORM 1
 
+/* Define to 1 if you have the <arpa/nameser_compat.h> header file. */
+#define HAVE_ARPA_NAMESER_COMPAT_H 1
+
 /* Define to 1 if you have the 'asprintf' function. */
 #define HAVE_ASPRINTF 1
 
@@ -611,6 +614,9 @@
 /* Define to 1 if you have the <features.h> header file. */
 /* #undef HAVE_FEATURES_H */
 
+/* Define to 1 if you have the 'fgetln' function. */
+#define HAVE_FGETLN 1
+
 /* Define to 1 if you have the 'fido_assert_set_clientdata' function. */
 /* #undef HAVE_FIDO_ASSERT_SET_CLIENTDATA */
 
@@ -700,6 +706,9 @@
 
 /* Define to 1 if you have the 'getgrset' function. */
 /* #undef HAVE_GETGRSET */
+
+/* Define to 1 if you have the 'getifaddrs' function. */
+#define HAVE_GETIFADDRS 1
 
 /* Define to 1 if you have the 'getlastlogxbyname' function. */
 /* #undef HAVE_GETLASTLOGXBYNAME */
@@ -872,6 +881,9 @@
 /* Define if you have isblank(3C). */
 #define HAVE_ISBLANK 1
 
+/* Define to 1 if you have the 'issetugid' function. */
+#define HAVE_ISSETUGID 1
+
 /* Define to 1 if you have the 'killpg' function. */
 #define HAVE_KILLPG 1
 
@@ -940,6 +952,9 @@
 
 /* Define to 1 if you have the <linux/if_tun.h> header file. */
 /* #undef HAVE_LINUX_IF_TUN_H */
+
+/* Define to 1 if you have the <linux/magic.h> header file. */
+/* #undef HAVE_LINUX_MAGIC_H */
 
 /* Define to 1 if you have the <linux/seccomp.h> header file. */
 /* #undef HAVE_LINUX_SECCOMP_H */
@@ -1028,6 +1043,9 @@
 
 /* Define to 1 if you have the <net/route.h> header file. */
 #define HAVE_NET_ROUTE_H 1
+
+/* Define to 1 if you have the <net/tun/if_tun.h> header file. */
+/* #undef HAVE_NET_TUN_IF_TUN_H */
 
 /* Define if you are on NeXT */
 /* #undef HAVE_NEXT */
@@ -1433,11 +1451,23 @@
 /* define if you have struct sockaddr_in6 data type */
 #define HAVE_STRUCT_SOCKADDR_IN6 1
 
+/* Define to 1 if 'sin6_len' is a member of 'struct sockaddr_in6'. */
+#define HAVE_STRUCT_SOCKADDR_IN6_SIN6_LEN 1
+
 /* Define to 1 if 'sin6_scope_id' is a member of 'struct sockaddr_in6'. */
 #define HAVE_STRUCT_SOCKADDR_IN6_SIN6_SCOPE_ID 1
 
+/* Define to 1 if 'sin_len' is a member of 'struct sockaddr_in'. */
+#define HAVE_STRUCT_SOCKADDR_IN_SIN_LEN 1
+
+/* Define to 1 if 'sa_len' is a member of 'struct sockaddr'. */
+#define HAVE_STRUCT_SOCKADDR_SA_LEN 1
+
 /* define if you have struct sockaddr_storage data type */
 #define HAVE_STRUCT_SOCKADDR_STORAGE 1
+
+/* Define to 1 if 'ss_len' is a member of 'struct sockaddr_storage'. */
+#define HAVE_STRUCT_SOCKADDR_STORAGE_SS_LEN 1
 
 /* Define to 1 if 'f_files' is a member of 'struct statfs'. */
 #define HAVE_STRUCT_STATFS_F_FILES 1
@@ -1779,6 +1809,9 @@
 /* Lock all memory to protect sshd against Linux kcompactd */
 /* #undef LINUX_MEMLOCK_ONFAULT */
 
+/* Refuse opening files on procfs in sftp-server on Linux */
+/* #undef LINUX_NO_PROCFS */
+
 /* Adjust Linux out-of-memory killer */
 /* #undef LINUX_OOM_ADJUST */
 
@@ -1832,6 +1865,12 @@
 
 /* Define if you want the OpenSSL internally seeded PRNG only */
 #define OPENSSL_PRNG_ONLY 1
+
+/* BoringSSL/AWS-LC does not provide this */
+/* #undef OPENSSL_RSA_MAX_PUBEXP_BITS */
+
+/* BoringSSL/AWS-LC does not provide this */
+/* #undef OPENSSL_RSA_SMALL_MODULUS_BITS */
 
 /* Define to the address where bug reports for this package should be sent. */
 #define PACKAGE_BUGREPORT "openssh-unix-dev@mindrot.org"
@@ -1947,6 +1986,10 @@
 /* Use audit debugging module */
 /* #undef SSH_AUDIT_EVENTS */
 
+/* Define if shadow password sp_inact is interpreted as the number of days
+   after password expiry to lock an account */
+/* #undef SSH_INACT_STYLE_DAYS_AFTER_EXPIRY */
+
 /* Windows is sensitive to read buffer size */
 /* #undef SSH_IOBUFSZ */
 
@@ -2045,6 +2088,9 @@
 /* Define if you want to enable AIX4's authenticate function */
 /* #undef WITH_AIXAUTHENTICATE */
 
+/* Use the asynchronous resolver API */
+/* #undef WITH_ASR */
+
 /* Define if you have/want arrays (cluster-wide session management, not C
    arrays) */
 /* #undef WITH_IRIX_ARRAY */
@@ -2057,6 +2103,9 @@
 
 /* Define if you want IRIX project management */
 /* #undef WITH_IRIX_PROJECT */
+
+/* Use bundled libasr */
+/* #undef WITH_LIBASR */
 
 /* use libcrypto for cryptography */
 #define WITH_OPENSSL 1
