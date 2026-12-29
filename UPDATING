@@ -1,5 +1,21 @@
 Updating Information for MidnightBSD users.
 
+20261228:
+	OpenSSH 10.7p2.  Security fixes include a client use-after-free
+	in "ssh -O proxy" multiplexing, Kerberos principal and KDC
+	verification in sshd(8), forged VerifyHostKeyDNS trust through
+	LDNS, an RSA/SHA-1 signature bypass and gaps in @revoked and
+	CheckHostIP host key checks.  ssh-keygen(1) now creates ECDSA
+	P-384 keys by default; ssh-mldsa87-p384 keys and ES384 FIDO keys
+	are new.  ControlPath %C and %j values changed, so close existing
+	multiplexing masters.  ssh(1) rejects glob characters in host and
+	user names given on the command line, and a failing
+	KnownHostsCommand is now fatal.  Forwarded ssh-agent(1) clients
+	may no longer add FIDO keys or remove PKCS#11 providers unless
+	allowed with -O.  sftp-only sessions no longer run ~/.ssh/rc.
+	See the upstream release notes for the full list.  Restart
+	sshd(8) after installing world.
+
 20261220:
 	mport 2.8.11
 
