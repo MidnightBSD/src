@@ -1,0 +1,77 @@
+Upgrade procedure for terminus-font
+
+Source: https://sourceforge.net/projects/terminus-font/files/
+        terminus-font-MAJOR.MINOR/terminus-font-VERSION.tar.gz
+Home:   https://terminus-font.sourceforge.net/
+
+To upgrade to a new version:
+
+1. Download and extract the new tarball to a scratch directory.
+2. Use the vendor-update skill (vendor/terminus, contrib/terminus).
+3. Before staging on the vendor branch, delete everything except the
+   files listed under "Files kept" below.  There is no MIDNIGHTBSD-Xlist;
+   the vendor branch carries only those files.
+4. Tag the import vendor/terminus/VERSION.
+5. git subtree merge -P contrib/terminus vendor/terminus
+6. Rebuild the consumers listed under "Used by" and check the fonts in
+   a VM (loader menu and vt(4) console).
+
+Files kept from the upstream tarball:
+
+  AUTHORS  CHANGES  COPYING  OFL.TXT
+  ter-u12b.bdf  ter-u12n.bdf
+  ter-u14b.bdf  ter-u14n.bdf  ter-u14v.bdf
+  ter-u16b.bdf  ter-u16n.bdf  ter-u16v.bdf
+  ter-u18b.bdf  ter-u18n.bdf
+  ter-u20b.bdf  ter-u20n.bdf
+  ter-u22b.bdf  ter-u22n.bdf
+  ter-u24b.bdf  ter-u24n.bdf
+  ter-u28b.bdf  ter-u28n.bdf
+  ter-u32b.bdf  ter-u32n.bdf
+
+  These are all of the BDF sources upstream ships.  If a new release
+  adds a size or weight, keep the new .bdf files too and decide whether
+  stand/fonts/Makefile should build a font from them.
+
+Files removed relative to upstream:
+
+  The build system (Makefile, configure, configure.help), the alt/
+  glyph variant patches, the bin/ conversion scripts (bdf to PCF, PSF,
+  FNT and OTB, in Python and JavaScript), the dup/ and uni/ character
+  mapping tables those scripts read, the win32/ files, the fontconfig
+  snippet and the README/INSTALL/NEWS documentation.  Base
+  converts the BDF sources itself with vtfontcvt(8) and uses none of
+  this.
+
+Used by:
+
+  - stand/fonts/Makefile: builds the /boot/fonts/*.fnt.gz console fonts
+    (6x12 through 16x32) from the BDF files with vtfontcvt.
+  - stand/efi/loader/Makefile and stand/i386/loader/Makefile: build the
+    loader's built-in 8x16 font (8x16.c) from ter-u16b.bdf.
+
+  share/vt/fonts/terminus-b32.hex is a separate copy of the 32-pixel
+  bold font and is not generated from this directory.
+
+Local patches applied on top of upstream:
+
+  None.  The BDF files are unmodified.
+
+Notes:
+  - Vendor branch: vendor/terminus
+  - In-tree prefix: contrib/terminus
+  - Last imported: 4.49.1 (2024-11-14)
+  - Tags: vendor/terminus/terminus-font-4.49.1 is the full upstream
+    tarball as first imported.  vendor/terminus/4.49.1 is the same
+    release trimmed to the files above (2026-09-22).  New imports use
+    the vendor/terminus/VERSION form.
+  - The full tarball was merged into contrib/terminus in November 2024
+    and trimmed in the tree in December 2024.  The vendor branch was
+    trimmed to match in September 2026.  master has that trim commit
+    merged.  stable/4.1 has the same files but not the trim commit in
+    its history, so its next subtree merge uses the full 2024 import
+    as the merge base; the removed files were deleted on both sides
+    and should merge without conflicts.
+  - The fonts are under the SIL Open Font License 1.1 (OFL.TXT).
+
+December 28, 2026
