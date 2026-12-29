@@ -79,7 +79,7 @@ http://www.gnome.org/
 Alternatively, Jim Knoble <jmknoble@pobox.com> has written an excellent X11
 passphrase requester. This is maintained separately at:
 
-https://web.archive.org/web/20131006102910/http://jmknoble.net/software/x11-ssh-askpass/
+https://github.com/openssh/x11-ssh-askpass
 
 TCP Wrappers:
 
@@ -104,6 +104,11 @@ LDNS:
 LDNS is a DNS BSD-licensed resolver library which supports DNSSEC.
 
 http://nlnetlabs.nl/projects/ldns/
+
+When LDNS is enabled, OpenSSH fully trusts the library's decision on
+whether a reply was authenticated by DNSSEC via the 'AD' flag. Use of
+an untrusted resolver, or a resolver across an untrusted network can
+result in host impersonation if VerifyHostkeyDNS is enabled.
 
 Autoconf:
 

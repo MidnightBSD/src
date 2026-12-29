@@ -1,4 +1,4 @@
-#	$OpenBSD: scp3.sh,v 1.6 2025/10/13 00:56:15 djm Exp $
+#	$OpenBSD: scp3.sh,v 1.8 2026/12/23 22:38:24 djm Exp $
 #	Placed in the Public Domain.
 
 tid="scp3"
@@ -35,6 +35,10 @@ forest() {
 	mkdir ${DIR}/subdir
 	cp ${DATA} ${DIR}/subdir/copy
 	ln -s ${DIR}/subdir ${DIR}/subdir-sym
+
+	# Some diff -r implementations mistake the second visit to subdir
+	# for a loop. Compare against a copy with the links followed.
+	cp -RL ${DIR} ${COPY2} || fatal "copy of reference tree failed"
 }
 
 for mode in scp sftp ; do
@@ -60,8 +64,8 @@ for mode in scp sftp ; do
 	verbose "$tag: recursive remote dir to remote dir"
 	forest
 	$SCP $scpopts -3r hostA:${DIR} hostB:${DIR2} || fail "copy failed"
-	diff -r ${DIR} ${DIR2} || fail "corrupted copy"
-	diff -r ${DIR2} ${DIR} || fail "corrupted copy"
+	diff -r ${COPY2} ${DIR2} || fail "corrupted copy"
+	diff -r ${DIR2} ${COPY2} || fail "corrupted copy"
 
 	verbose "$tag: detect non-directory target"
 	scpclean
@@ -77,6 +81,26 @@ for mode in scp sftp ; do
 	forest
 	$SCP $scpopts -r hostA:${DIR}/subdir/.. hostB:${DIR2} || \
 		fail "copy failed"
+	diff ${DIFFOPT} ${COPY2} ${DIR2} || fail "corrupted copy"
+
+	# Legacy scp leaves wildcard expansion to the remote shell and
+	# can't tell how many files matched.
+	verbose "$tag: multiple matches to non-directory target"
+	scpclean
+	echo a > ${DIR}/copy
+	echo b > ${DIR}/copy2
+	echo c > ${COPY}
+	echo c > ${COPY2}
+	$SCP $scpopts "hostA:${DIR}/copy*" hostB:${COPY2} 2>/dev/null && \
+		fail "copy succeeded"
+	cmp ${COPY} ${COPY2} >/dev/null || fail "corrupt target"
+
+	verbose "$tag: multiple matches to nonexistent target"
+	scpclean
+	rm -rf ${DIR2}
+	echo a > ${DIR}/copy
+	echo b > ${DIR}/copy2
+	$SCP $scpopts "hostA:${DIR}/copy*" hostB:${DIR2} || fail "copy failed"
 	diff ${DIFFOPT} ${DIR} ${DIR2} || fail "corrupted copy"
 done
 

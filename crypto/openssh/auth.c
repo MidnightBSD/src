@@ -1,4 +1,4 @@
-/* $OpenBSD: auth.c,v 1.165 2026/07/21 06:17:42 djm Exp $ */
+/* $OpenBSD: auth.c,v 1.170 2026/12/14 02:42:04 djm Exp $ */
 /*
  * Copyright (c) 2000 Markus Friedl.  All rights reserved.
  *
@@ -84,6 +84,7 @@ extern struct sshauthopt *auth_opts;
 
 /* Debugging messages */
 static struct sshbuf *auth_debug;
+#define AUTH_DEBUG_MAX	(64 * 1024)	/* max bytes of messages to retain */
 
 /*
  * Check if the user is allowed to log in via ssh. If user is listed
@@ -274,7 +275,7 @@ auth_log(struct ssh *ssh, int authenticated, int partial,
 		return;
 
 	/* Raise logging level */
-	if (authenticated == 1 ||
+	if (authenticated == 1 || partial == 1 ||
 	    !authctxt->valid ||
 	    authctxt->failures >= options.max_authtries / 2 ||
 	    strcmp(method, "password") == 0)
@@ -478,9 +479,12 @@ getpwnamallow(struct ssh *ssh, const char *user)
 	struct connection_info *ci;
 	u_int i;
 
+	if ((pw = getpwnam(user)) != NULL)
+		pw = pwcopy(pw);
+
 	ci = server_get_connection_info(ssh, 1, options.use_dns);
 	ci->user = user;
-	ci->user_invalid = getpwnam(user) == NULL;
+	ci->user_invalid = pw == NULL;
 	parse_server_match_config(&options, &includes, ci);
 	log_change_level(options.log_level);
 	log_verbose_reset();
@@ -493,11 +497,7 @@ getpwnamallow(struct ssh *ssh, const char *user)
 
 #if defined(_AIX) && defined(HAVE_SETAUTHDB)
 	aix_setauthdb(user);
-#endif
-
 	pw = getpwnam(user);
-
-#if defined(_AIX) && defined(HAVE_SETAUTHDB)
 	aix_restoreauthdb();
 #endif
 	if (pw == NULL) {
@@ -511,14 +511,17 @@ getpwnamallow(struct ssh *ssh, const char *user)
 #ifdef SSH_AUDIT_EVENTS
 		audit_event(ssh, SSH_INVALID_USER);
 #endif /* SSH_AUDIT_EVENTS */
-		return (NULL);
+		return NULL;
 	}
-	if (!allowed_user(ssh, pw))
-		return (NULL);
+	if (!allowed_user(ssh, pw)) {
+		pwfree(pw);
+		return NULL;
+	}
 #ifdef HAVE_LOGIN_CAP
 	if ((lc = login_getpwclass(pw)) == NULL) {
 		debug("unable to get login class: %s", user);
-		return (NULL);
+		pwfree(pw);
+		return NULL;
 	}
 #ifdef HAVE_AUTH_HOSTOK
 	from_host = auth_get_canonical_hostname(ssh, options.use_dns);
@@ -526,28 +529,29 @@ getpwnamallow(struct ssh *ssh, const char *user)
 	if (!auth_hostok(lc, from_host, from_ip)) {
 		debug("Denied connection for %.200s from %.200s [%.200s].",
 		      pw->pw_name, from_host, from_ip);
-		return (NULL);
+		pwfree(pw);
+		return NULL;
 	}
 #endif /* HAVE_AUTH_HOSTOK */
 #ifdef HAVE_AUTH_TIMEOK
 	if (!auth_timeok(lc, time(NULL))) {
 		debug("LOGIN %.200s REFUSED (TIME)", pw->pw_name);
-		return (NULL);
+		pwfree(pw);
+		return NULL;
 	}
 #endif /* HAVE_AUTH_TIMEOK */
 #ifdef BSD_AUTH
 	if ((as = auth_open()) == NULL || auth_setpwd(as, pw) != 0 ||
 	    auth_approval(as, lc, pw->pw_name, "ssh") <= 0) {
 		debug("Approval failure for %s", user);
+		pwfree(pw);
 		pw = NULL;
 	}
 	if (as != NULL)
 		auth_close(as);
 #endif
 #endif
-	if (pw != NULL)
-		return (pwcopy(pw));
-	return (NULL);
+	return pw;
 }
 
 /* Returns 1 if key is revoked by revoked_keys_file, 0 otherwise */
@@ -604,9 +608,14 @@ auth_debug_add(const char *fmt,...)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 	debug3("%s", buf);
-	if (auth_debug != NULL)
-		if ((r = sshbuf_put_cstring(auth_debug, buf)) != 0)
-			fatal_fr(r, "sshbuf_put_cstring");
+	/*
+	 * Messages accumulate until authentication succeeds and many
+	 * originate from user-controlled files, so bound their total size.
+	 */
+	if (auth_debug == NULL || sshbuf_len(auth_debug) >= AUTH_DEBUG_MAX)
+		return;
+	if ((r = sshbuf_put_cstring(auth_debug, buf)) != 0)
+		fatal_fr(r, "sshbuf_put_cstring");
 }
 
 void
@@ -723,17 +732,11 @@ auth_log_authopts(const char *loc, const struct sshauthopt *opts, int do_remote)
 	if (do_remote)
 		auth_debug_add("%s: %s", loc, msg);
 
-	if (options.permit_user_env) {
-		for (i = 0; i < opts->nenv; i++) {
-			debug("%s: environment: %s", loc, opts->env[i]);
-			if (do_remote) {
-				auth_debug_add("%s: environment: %s",
-				    loc, opts->env[i]);
-			}
-		}
-	}
-
 	/* Go into a little more details for the local logs. */
+	if (options.permit_user_env) {
+		for (i = 0; i < opts->nenv; i++)
+			debug("%s: environment: %s", loc, opts->env[i]);
+	}
 	if (opts->valid_before != 0) {
 		format_absolute_time(opts->valid_before, buf, sizeof(buf));
 		debug("%s: expires at %s", loc, buf);
@@ -762,14 +765,15 @@ auth_log_authopts(const char *loc, const struct sshauthopt *opts, int do_remote)
 int
 auth_activate_options(struct ssh *ssh, struct sshauthopt *opts)
 {
-	struct sshauthopt *old = auth_opts;
+	struct sshauthopt *old = auth_opts, *merged;
 	const char *emsg = NULL;
 
 	debug_f("setting new authentication options");
-	if ((auth_opts = sshauthopt_merge(old, opts, &emsg)) == NULL) {
+	if ((merged = sshauthopt_merge(old, opts, &emsg)) == NULL) {
 		error("Inconsistent authentication options: %s", emsg);
 		return -1;
 	}
+	auth_opts = merged;
 	sshauthopt_free(old);
 	return 0;
 }

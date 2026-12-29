@@ -1,4 +1,4 @@
-/* $OpenBSD: monitor.h,v 1.28 2026/03/02 02:40:15 djm Exp $ */
+/* $OpenBSD: monitor.h,v 1.30 2026/11/28 02:33:10 djm Exp $ */
 
 /*
  * Copyright 2002 Niels Provos <provos@citi.umich.edu>
@@ -57,7 +57,6 @@ enum monitor_reqtype {
 	MONITOR_REQ_TERM = 50,
 	MONITOR_REQ_STATE = 51, MONITOR_ANS_STATE = 52,
 
-	MONITOR_REQ_PAM_START = 100,
 	MONITOR_REQ_PAM_ACCOUNT = 102, MONITOR_ANS_PAM_ACCOUNT = 103,
 	MONITOR_REQ_PAM_INIT_CTX = 104, MONITOR_ANS_PAM_INIT_CTX = 105,
 	MONITOR_REQ_PAM_QUERY = 106, MONITOR_ANS_PAM_QUERY = 107,
@@ -77,6 +76,7 @@ struct monitor {
 	int			 m_log_sendfd;
 	struct kex		**m_pkex;
 	pid_t			 m_pid;
+	volatile sig_atomic_t	 m_child_reaped;
 };
 
 struct monitor *monitor_init(void);
