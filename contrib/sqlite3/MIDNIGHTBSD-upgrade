@@ -1,7 +1,7 @@
 Upgrade procedure for sqlite3
 
 Source:	https://sqlite.org/YEAR/sqlite-autoconf-XYYZZPP.tar.gz
-	(3.54.1 is sqlite-autoconf-3540100.tar.gz)
+	(3.55.0 is sqlite-autoconf-3550000.tar.gz)
 Checksum: sqlite.org publishes a SHA3-256 hash for each download on
 	https://sqlite.org/download.html and for sqlite3.c on
 	https://sqlite.org/changes.html; there is no signature.
@@ -9,7 +9,7 @@ Checksum: sqlite.org publishes a SHA3-256 hash for each download on
 Vendor branch:	vendor/sqlite3/dist
 Vendor tag:	vendor/sqlite3/dist/VERSION
 In-tree prefix:	contrib/sqlite3
-Last imported:	3.54.1
+Last imported:	3.55.0
 
 To upgrade to a new version:
 
