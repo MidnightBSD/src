@@ -1,0 +1,49 @@
+Upgrade procedure for dma (DragonFly Mail Agent)
+
+Source:	https://github.com/corecode/dma (git tags vVERSION; the tags
+	are PGP-signed by the maintainer, there are no release tarballs)
+
+Vendor branch:	vendor/dma
+Vendor tag:	vendor/dma/VERSION
+In-tree prefix:	contrib/dma
+Last imported:	0.14 (2026-12-28)
+
+The vendor branch was created on 2026-12-28.  Its first commit
+(vendor/dma/0.13-9293758) is upstream git 9293758 from 2021-11-10, the
+snapshot contrib/dma had been derived from; it was recorded on master
+and stable/4.1 with "git merge -s ours" so that later subtree merges
+have a merge base.
+
+To upgrade to a new version:
+
+1. Clone upstream and export the release tag into the vendor worktree
+   with "git --work-tree=DIR checkout vVERSION -- ." (not git archive).
+   The vendor branch holds the complete upstream tree; check that
+   "git write-tree" equals the upstream tag's tree.
+2. Use the vendor-update skill (vendor/dma, contrib/dma).
+3. Subtree merge.  .gitignore and bsd/ (upstream's own BSD makefiles)
+   are deleted in contrib/dma; keep them deleted.
+4. Compare upstream's Makefile and bsd/dma/Makefile source lists with
+   libexec/dma/dmagent/Makefile and libexec/dma/dma-mbox-create/Makefile,
+   and update DMA_VERSION in libexec/dma/Makefile.inc.
+5. Build libexec/dma, test a delivery, then add an UPDATING entry.
+
+Local patches applied on top of upstream (all from FreeBSD):
+
+  - dma-mbox-create.c: Capsicum sandbox (only under __FreeBSD__), early
+    openlog(), caph_cache_catpages() and caph_cache_tzdata().
+  - mail.c: read input with getline(), split body lines longer than 998
+    characters, reject over-long header lines, restore the newline when
+    the input lacks a final one (FreeBSD 1a0dde338df8, d21e71efce39,
+    169487223143).
+  - dma.c: exit when argc is 0 (FreeBSD 1c91aedf25bc); pass a format
+    string to setlogident(); errlog() messages instead of NULL.
+  - conf.c, spool.c: errlog() message; signed comparison in
+    flushqueue_since().
+  - dma.8: date and mdoc fix.
+
+Notes:
+  - FreeBSD's "use OpenSSL 1.1 init API" change to crypto.c
+    (692b19255c5d) is not applied; the build defines OPENSSL_API_COMPAT.
+  - 0.14 adds the VERIFYCERT option and sends SNI on TLS connections.
+    VERIFYCERT is off unless set in dma.conf.
