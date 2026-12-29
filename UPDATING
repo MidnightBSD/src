@@ -23,6 +23,10 @@ Updating Information for MidnightBSD users.
 	counts the 0x prefix in the field width, and the default maximum
 	mmap size is 64 GiB.  sqlite3(1) gains .if/.else/.endif and .safe.
 
+	dma 0.14.  dma(8) now sends the server name (SNI) on TLS
+	connections and has a VERIFYCERT option in dma.conf(5) to verify
+	the smarthost certificate; it is off unless set.
+
 20261220:
 	Rebuild and install video(4) and uvideo(4) together after the video
 	provider interface change.  On amd64, ftcam(4) supports Broadcom
