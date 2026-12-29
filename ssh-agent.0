@@ -34,7 +34,11 @@ DESCRIPTION
              by prefixing the path name with user:.  ssh-agent will ensure the
              directory exists and create the listening socket directly in it.
              Relative user-specific directory paths will be created to the
-             user's $HOME.
+             user's $HOME.  User-specific directories outside the user's home
+             directory must not be modifiable by other users: the directory
+             and each of its parent directories must be owned by the user or
+             root and must not be group or world-writable unless they have the
+             sticky bit set.  ssh-agent will refuse to start otherwise.
 
              Shared directories may be specified by prefixing an absolute path
              name with shared:.  In this case, a temporary subdirectory will
@@ -63,11 +67,15 @@ DESCRIPTION
 
      -O option
              Specify an option when starting ssh-agent.  The supported options
-             are: allow-remote-pkcs11, no-restrict-websafe and websafe-allow.
+             are: allow-remote-fido, allow-remote-pkcs11, no-restrict-websafe
+             and websafe-allow.
 
              The allow-remote-pkcs11 option allows clients of a forwarded
-             ssh-agent to load PKCS#11 or FIDO provider libraries.  By default
-             only local clients may perform this operation.  Note that
+             ssh-agent to add FIDO keys, to load PKCS#11 or FIDO provider
+             libraries, and to remove PKCS#11 providers.  Similarly, the
+             allow-remote-fido option allows clients of a forwarded ssh-agent
+             to add FIDO keys and specify FIDO provider libraries.  By default
+             only local clients may perform these operations.  Note that
              signalling that an ssh-agent client is remote is performed by
              ssh(1), and use of other tools to forward access to the agent
              socket may circumvent this restriction.
@@ -196,4 +204,4 @@ AUTHORS
      created OpenSSH.  Markus Friedl contributed the support for SSH protocol
      versions 1.5 and 2.0.
 
-OpenBSD 8.0                   September 18, 2026                  SSH-AGENT(1)
+OpenBSD 8.0                    December 18, 2026                  SSH-AGENT(1)

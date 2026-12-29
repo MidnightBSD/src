@@ -157,6 +157,9 @@ case "$config" in
 	CONFIGFLAGS="--with-kerberos5"
 	EXTRA_TESTS="gss-auth"
 	;;
+    asr|libasr)
+	CONFIGFLAGS="--with-asr"
+	;;
     libedit)
 	CONFIGFLAGS="--with-libedit"
 	;;
@@ -274,15 +277,15 @@ esac
 
 case "${TARGET_HOST}" in
     aix*)
-	CONFIGFLAGS="--disable-security-key"
+	CONFIGFLAGS="--disable-security-key --with-cflags=-DBROKEN_GETADDRINFO"
 	LIBCRYPTOFLAGS="--without-openssl"
 	# These are slow real or virtual machines so skip the slowest tests
 	# (which tend to be thw ones that transfer lots of data) so that the
 	# test run does not time out.
-	# The agent-restrict test fails due to some quoting issue when run
-	# with sh or ksh so specify bash for now.
-	TEST_TARGET="t-exec unit TEST_SHELL=bash"
+	TEST_TARGET="t-exec"
 	SKIP_LTESTS="rekey sftp"
+	# Old AIX's cp does not have '-L'
+	SKIP_LTESTS="$SKIP_LTESTS scp"
 	;;
     dfly58*|dfly60*)
 	# scp 3-way connection hangs on these so skip until sorted.

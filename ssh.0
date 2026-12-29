@@ -144,15 +144,16 @@ DESCRIPTION
              key authentication is read.  You can also specify a public key
              file to use the corresponding private key that is loaded in
              ssh-agent(1) when the private key file is not present locally.
-             The default is ~/.ssh/id_rsa, ~/.ssh/id_ecdsa,
-             ~/.ssh/id_ecdsa_sk, ~/.ssh/id_ed25519, ~/.ssh/id_ed25519_sk and
-             ~/.ssh/id_mldsa44_ed25519.  Identity files may also be specified
-             on a per-host basis in the configuration file.  It is possible to
-             have multiple -i options (and multiple identities specified in
-             configuration files).  If no certificates have been explicitly
-             specified by the CertificateFile directive, ssh will also try to
-             load certificate information from the filename obtained by
-             appending -cert.pub to identity filenames.
+             The default is ~/.ssh/id_mldsa44_ed25519, ~/.ssh/id_mldsa87_p384,
+             ~/.ssh/id_ecdsa384_sk, ~/.ssh/id_ecdsa_sk, ~/.ssh/id_ecdsa,
+             ~/.ssh/id_ed25519_sk, ~/.ssh/id_ed25519 and ~/.ssh/id_rsa.
+             Identity files may also be specified on a per-host basis in the
+             configuration file.  It is possible to have multiple -i options
+             (and multiple identities specified in configuration files).  If
+             no certificates have been explicitly specified by the
+             CertificateFile directive, ssh will also try to load certificate
+             information from the filename obtained by appending -cert.pub to
+             identity filenames.
 
      -J destination
              Connect to the target host by first making an ssh connection to
@@ -261,6 +262,7 @@ DESCRIPTION
              Queries for the algorithms supported by one of the following
              features:
 
+             addressfamily     supported address families
              cipher            supported symmetric ciphers
              cipher-auth       supported symmetric ciphers that support
                                authenticated encryption
@@ -425,8 +427,7 @@ AUTHENTICATION
      the decryption key from the encryption key.  The idea is that each user
      creates a public/private key pair for authentication purposes.  The
      server knows the public key, and only the user knows the private key.
-     ssh implements public key authentication protocol automatically, using
-     one of the ECDSA, Ed25519 or RSA algorithms.
+     ssh implements the public key authentication protocol automatically.
 
      The file ~/.ssh/authorized_keys lists the public keys that are permitted
      for logging in.  When the user logs in, the ssh program tells the server
@@ -446,10 +447,12 @@ AUTHENTICATION
 
      private key file           algorithm
      ~/.ssh/id_ecdsa            ECDSA
-     ~/.ssh/id_ecdsa_sk         authenticator-hosted ECDSA
+     ~/.ssh/id_ecdsa384_sk      authenticator-hosted ECDSA (NIST-P384)
+     ~/.ssh/id_ecdsa_sk         authenticator-hosted ECDSA (NIST-P256)
      ~/.ssh/id_ed25519          Ed25519
      ~/.ssh/id_ed25519_sk       authenticator-hosted Ed25519
      ~/.ssh/id_mldsa44_ed25519  MLDSA44-ED25519
+     ~/.ssh/id_mldsa87_p384     MLDSA87-P384
      ~/.ssh/id_rsa              RSA
 
      The user should then copy the public key to ~/.ssh/authorized_keys in
@@ -615,9 +618,9 @@ VERIFYING HOST KEYS
      When connecting to a server for the first time, a fingerprint of the
      server's public key is presented to the user (unless the option
      StrictHostKeyChecking has been disabled).  Fingerprints can be determined
-     using ssh-keygen(1):
+     using ssh-keygen(1) on the server:
 
-           $ ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key
+           $ ssh-keygen -l -f /etc/ssh/ssh_host_ed25519_key.pub
 
      If the fingerprint is already known, it can be matched and the key can be
      accepted or rejected.  If only legacy (MD5) fingerprints for the server
@@ -810,11 +813,11 @@ FILES
              for the user, and not accessible by others.
 
      ~/.ssh/authorized_keys
-             Lists the public keys (ECDSA, Ed25519, RSA) that can be used for
-             logging in as this user.  The format of this file is described in
-             the sshd(8) manual page.  This file is not highly sensitive, but
-             the recommended permissions are read/write for the user, and not
-             accessible by others.
+             Lists the public keys that can be used for logging in as this
+             user.  The format of this file is described in the sshd(8) manual
+             page.  This file is not highly sensitive, but the recommended
+             permissions are read/write for the user, and not accessible by
+             others.
 
      ~/.ssh/config
              This is the per-user configuration file.  The file format and
@@ -827,10 +830,12 @@ FILES
              ENVIRONMENT, above.
 
      ~/.ssh/id_ecdsa
+     ~/.ssh/id_ecdsa384_sk
      ~/.ssh/id_ecdsa_sk
      ~/.ssh/id_ed25519
      ~/.ssh/id_ed25519_sk
      ~/.ssh/id_mldsa44_ed25519
+     ~/.ssh/id_mldsa87_p384
      ~/.ssh/id_rsa
              Contains the private key for authentication.  These files contain
              sensitive data and should be readable by the user but not
@@ -841,10 +846,12 @@ FILES
              AES-128.
 
      ~/.ssh/id_ecdsa.pub
+     ~/.ssh/id_ecdsa384_sk.pub
      ~/.ssh/id_ecdsa_sk.pub
      ~/.ssh/id_ed25519.pub
      ~/.ssh/id_ed25519_sk.pub
      ~/.ssh/id_mldsa44_ed25519.pub
+     ~/.ssh/id_mldsa87_p384.pub
      ~/.ssh/id_rsa.pub
              Contains the public key for authentication.  These files are not
              sensitive and can (but need not) be readable by anyone.
@@ -876,6 +883,7 @@ FILES
      /etc/ssh/ssh_host_ecdsa_key
      /etc/ssh/ssh_host_ed25519_key
      /etc/ssh/ssh_host_mldsa44_ed25519_key
+     /etc/ssh/ssh_host_mldsa87_p384_key
      /etc/ssh/ssh_host_rsa_key
              These files contain the private parts of the host keys and are
              used for host-based authentication.
@@ -945,9 +953,14 @@ STANDARDS
 
 AUTHORS
      OpenSSH is a derivative of the original and free ssh 1.2.12 release by
-     Tatu Ylonen.  Aaron Campbell, Bob Beck, Markus Friedl, Niels Provos, Theo
-     de Raadt and Dug Song removed many bugs, re-added newer features and
-     created OpenSSH.  Markus Friedl contributed the support for SSH protocol
-     versions 1.5 and 2.0.
+     Tatu Ylonen.
+     Aaron Campbell,
+     Bob Beck,
+     Markus Friedl,
+     Niels Provos,
+     Theo de Raadt and
+     Dug Song removed many bugs, re-added newer features and created OpenSSH.
+     Markus Friedl contributed the support for SSH protocol versions 1.5 and
+     2.0.
 
-OpenBSD 8.0                    September 5, 2026                        SSH(1)
+OpenBSD 8.0                    December 23, 2026                        SSH(1)

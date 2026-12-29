@@ -170,7 +170,7 @@
 static int dopr(char *buffer, size_t maxlen, const char *format,
     va_list args_in);
 static int fmtstr(char *buffer, size_t *currlen, size_t maxlen,
-    char *value, int flags, int min, int max);
+    const char *value, int flags, int min, int max);
 static int fmtint(char *buffer, size_t *currlen, size_t maxlen,
     intmax_t value, int base, int min, int max, int flags);
 static int fmtfp(char *buffer, size_t *currlen, size_t maxlen,
@@ -468,10 +468,6 @@ dopr(char *buffer, size_t maxlen, const char *format, va_list args_in)
 			case '%':
 				DOPR_OUTCH(buffer, currlen, maxlen, ch);
 				break;
-			case 'w':
-				/* not supported yet, treat as next char */
-				ch = *format++;
-				break;
 			default:
 				/* Unknown, skip */
 				break;
@@ -503,7 +499,7 @@ dopr(char *buffer, size_t maxlen, const char *format, va_list args_in)
 
 static int
 fmtstr(char *buffer, size_t *currlen, size_t maxlen,
-    char *value, int flags, int min, int max)
+    const char *value, int flags, int min, int max)
 {
 	int padlen, strln;     /* amount to pad */
 	int cnt = 0;
@@ -548,7 +544,7 @@ fmtint(char *buffer, size_t *currlen, size_t maxlen,
 {
 	int signvalue = 0;
 	unsigned LLONG uvalue;
-	char convert[20];
+	char convert[sizeof(uvalue) * CHAR_BIT / 3 + 2]; /* octal digits + NUL */
 	int place = 0;
 	int spadlen = 0; /* amount to space pad */
 	int zpadlen = 0; /* amount to zero pad */
@@ -578,8 +574,7 @@ fmtint(char *buffer, size_t *currlen, size_t maxlen,
 			(caps? "0123456789ABCDEF":"0123456789abcdef")
 			[uvalue % (unsigned)base  ];
 		uvalue = (uvalue / (unsigned)base );
-	} while(uvalue && (place < 20));
-	if (place == 20) place--;
+	} while(uvalue && (place < (int)sizeof(convert) - 1));
 	convert[place] = 0;
 
 	zpadlen = max - place;
@@ -742,6 +737,31 @@ fmtfp (char *buffer, size_t *currlen, size_t maxlen,
 		}
 	}
 
+	/*
+	 * Handle NaN and infinity without relying on <math.h>.
+	 * NaN compares unequal to itself; non-zero infinity doubles to itself.
+	 */
+	if (fvalue != fvalue) {
+		int n = min > 3 ? min : 3;
+
+		return fmtstr(buffer, currlen, maxlen,
+		    (flags & DP_F_UP) ? "NAN" : "nan",
+		    flags & ~DP_F_ZERO, min, n);
+	}
+	if (ufvalue != 0.0 && ufvalue == ufvalue * 2.0) {
+		char infbuf[8];
+		int n = 0;
+
+		if (signvalue)
+			infbuf[n++] = signvalue;
+		memcpy(infbuf + n, (flags & DP_F_UP) ? "INF" : "inf", 4);
+		n += 3;
+		if (min > n)
+			n = min;
+		return fmtstr(buffer, currlen, maxlen, infbuf,
+		    flags & ~DP_F_ZERO, min, n);
+	}
+
 #if 0
 	if (flags & DP_F_UP) caps = 1; /* Should characters be upper case? */
 #endif
@@ -764,7 +784,15 @@ fmtfp (char *buffer, size_t *currlen, size_t maxlen,
 	temp = ufvalue;
 	my_modf(temp, &intpart);
 
-	fracpart = ROUND((POW10(max)) * (ufvalue - intpart));
+	/*
+	 * my_modf() falls back to intpart = 0 for values too large to
+	 * decompose; avoid overflowing LLONG in ROUND() if that happens.
+	 */
+	temp = ufvalue - intpart;
+	if (temp < 0.0 || temp >= 1.0)
+		fracpart = 0;
+	else
+		fracpart = ROUND((POW10(max)) * temp);
 
 	if (fracpart >= POW10(max)) {
 		intpart++;
@@ -776,6 +804,11 @@ fmtfp (char *buffer, size_t *currlen, size_t maxlen,
 		temp = intpart*0.1;
 		my_modf(temp, &intpart);
 		idx = (int) ((temp -intpart +0.05)* 10.0);
+		/* Guard digit table lookup against FP rounding edge cases. */
+		if (idx < 0)
+			idx = 0;
+		else if (idx > 9)
+			idx = 9;
 		/* idx = (int) (((double)(temp*0.1) -intpart +0.05) *10.0); */
 		/* printf ("%llf, %f, %x\n", temp, intpart, idx); */
 		iconvert[iplace++] = "0123456789"[idx];
@@ -790,6 +823,11 @@ fmtfp (char *buffer, size_t *currlen, size_t maxlen,
 			temp = fracpart*0.1;
 			my_modf(temp, &fracpart);
 			idx = (int) ((temp -fracpart +0.05)* 10.0);
+			/* Guard digit table lookup. */
+			if (idx < 0)
+				idx = 0;
+			else if (idx > 9)
+				idx = 9;
 			/* idx = (int) ((((temp/10) -fracpart) +0.05) *10); */
 			/* printf ("%lf, %lf, %ld\n", temp, fracpart, idx ); */
 			fconvert[fplace++] = "0123456789"[idx];

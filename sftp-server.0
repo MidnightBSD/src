@@ -5,7 +5,8 @@ NAME
 
 SYNOPSIS
      sftp-server [-ehR] [-d start_directory] [-f log_facility] [-l log_level]
-                 [-P denied_requests] [-p allowed_requests] [-u umask]
+                 [-O option] [-P denied_requests] [-p allowed_requests]
+                 [-u umask]
      sftp-server -Q protocol_feature
 
 DESCRIPTION
@@ -46,6 +47,15 @@ DESCRIPTION
              that sftp-server performs on behalf of the client.  DEBUG and
              DEBUG1 are equivalent.  DEBUG2 and DEBUG3 each specify higher
              levels of debugging output.  The default is ERROR.
+
+     -O option
+             Specify an option when starting sftp-server.  The only supported
+             option is allow-procfs, which is supported on Linux only.
+
+             On Linux, sftp-server refuses attempts to open files or
+             directories on procfs by default to prevent access to process
+             memory and state.  The allow-procfs option re-enables opening
+             files and directories on procfs.
 
      -P denied_requests
              Specifies a comma-separated list of SFTP protocol requests that

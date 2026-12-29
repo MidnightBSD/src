@@ -40,7 +40,12 @@ DESCRIPTION
              by prefixing the path name with user:.  sshd(8) will ensure the
              directory exists and create the listening socket directly in it.
              Relative user-specific directory paths will be created relative
-             to the user's $HOME directory.
+             to the user's $HOME directory.  User-specific directories outside
+             the user's home directory must not be modifiable by other users:
+             the directory and each of its parent directories must be owned by
+             the user or root and must not be group or world-writable unless
+             they have the sticky bit set.  Agent forwarding will be refused
+             otherwise.
 
              Shared directories may be specified by prefixing an absolute path
              name with shared:.  In this case, a temporary subdirectory will
@@ -237,9 +242,12 @@ DESCRIPTION
                    ssh-ed25519,ecdsa-sha2-nistp256,
                    ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
                    sk-ssh-ed25519@openssh.com,
+                   sk-ecdsa-sha2-nistp384@openssh.com,
                    sk-ecdsa-sha2-nistp256@openssh.com,
+                   webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
+                   webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
                    rsa-sha2-512,rsa-sha2-256,
-                   ssh-mldsa44-ed25519
+                   ssh-mldsa44-ed25519,ssh-mldsa87-p384
 
              If the specified list begins with a M-bM-^@M-^X+M-bM-^@M-^Y character, then the
              specified algorithms will be appended to the default set instead
@@ -514,23 +522,32 @@ DESCRIPTION
              placed at the head of the default set.  The default for this
              option is:
 
-                ssh-ed25519-cert-v01@openssh.com,
-                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa87-p384-cert,
                 ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 ecdsa-sha2-nistp521-cert-v01@openssh.com,
+                ssh-ed25519-cert-v01@openssh.com,
+                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 sk-ssh-ed25519-cert-v01@openssh.com,
                 sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 rsa-sha2-512-cert-v01@openssh.com,
                 rsa-sha2-256-cert-v01@openssh.com,
-                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa44-ed25519,
+                ssh-mldsa87-p384,
+                ecdsa-sha2-nistp384,
+                ecdsa-sha2-nistp521,
                 ssh-ed25519,
-                ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
+                ecdsa-sha2-nistp256,
+                sk-ecdsa-sha2-nistp384@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
                 sk-ssh-ed25519@openssh.com,
                 sk-ecdsa-sha2-nistp256@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
-                rsa-sha2-512,rsa-sha2-256,
-                ssh-mldsa44-ed2551
+                rsa-sha2-512,
+                rsa-sha2-256
 
              The list of available signature algorithms may also be obtained
              using "ssh -Q HostbasedAcceptedAlgorithms".  This was formerly
@@ -539,7 +556,11 @@ DESCRIPTION
      HostbasedAuthentication
              Specifies whether rhosts or /etc/hosts.equiv authentication
              together with successful public key client host authentication is
-             allowed (host-based authentication).  The default is no.
+             allowed (host-based authentication).  The default is no.  When
+             using host-based authentication, configure the client system's
+             resolver to prefer /etc/hosts to DNS for reverse lookups.  List
+             the client's hostname in /etc/hosts for each local interface
+             address that SSH may use as a source address.
 
      HostbasedUsesNameFromPacketOnly
              Specifies whether or not the server will attempt to perform a
@@ -560,7 +581,8 @@ DESCRIPTION
              Specifies a file containing a private host key used by SSH.  The
              defaults are /etc/ssh/ssh_host_ecdsa_key,
              /etc/ssh/ssh_host_ed25519_key,
-             /etc/ssh/ssh_host_mldsa44_ed25519_key, and
+             /etc/ssh/ssh_host_mldsa44_ed25519_key,
+             /etc/ssh/ssh_host_mldsa87_p384_key, and
              /etc/ssh/ssh_host_rsa_key.
 
              Note that sshd(8) will refuse to use a file if it is group/world-
@@ -582,23 +604,32 @@ DESCRIPTION
              Specifies the host key signature algorithms that the server
              offers.  The default for this option is:
 
-                ssh-ed25519-cert-v01@openssh.com,
-                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa87-p384-cert,
                 ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 ecdsa-sha2-nistp521-cert-v01@openssh.com,
+                ssh-ed25519-cert-v01@openssh.com,
+                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 sk-ssh-ed25519-cert-v01@openssh.com,
                 sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 rsa-sha2-512-cert-v01@openssh.com,
                 rsa-sha2-256-cert-v01@openssh.com,
-                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa44-ed25519,
+                ssh-mldsa87-p384,
+                ecdsa-sha2-nistp384,
+                ecdsa-sha2-nistp521,
                 ssh-ed25519,
-                ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
+                ecdsa-sha2-nistp256,
+                sk-ecdsa-sha2-nistp384@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
                 sk-ssh-ed25519@openssh.com,
                 sk-ecdsa-sha2-nistp256@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
-                rsa-sha2-512,rsa-sha2-256,
-                ssh-mldsa44-ed25519
+                rsa-sha2-512,
+                rsa-sha2-256
 
              The list of available signature algorithms may also be obtained
              using "ssh -Q HostKeyAlgorithms".
@@ -704,8 +735,9 @@ DESCRIPTION
 
                    mlkem768x25519-sha256,
                    sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,
+                   ecdh-sha2-nistp384,ecdh-sha2-nistp521,
                    curve25519-sha256,curve25519-sha256@libssh.org,
-                   ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521
+                   ecdh-sha2-nistp256
 
              The list of supported key exchange algorithms may also be
              obtained using "ssh -Q KexAlgorithms".
@@ -912,14 +944,20 @@ DESCRIPTION
              restrictions and permit any listen requests.  An argument of none
              can be used to prohibit all listen requests.  The host name may
              contain wildcards as described in the PATTERNS section in
-             ssh_config(5).  The wildcard M-bM-^@M-^X*M-bM-^@M-^Y can also be used in place of a
-             port number to allow all ports.  By default all port forwarding
-             listen requests are permitted.  Note that the GatewayPorts option
-             may further restrict which addresses may be listened on.  Note
-             also that ssh(1) will request a listen host of M-bM-^@M-^\localhostM-bM-^@M-^] if no
-             listen host was specifically requested, and this name is treated
-             differently to explicit localhost addresses of M-bM-^@M-^\127.0.0.1M-bM-^@M-^] and
-             M-bM-^@M-^\::1M-bM-^@M-^].
+             ssh_config(5).  Patterns that can only match addresses, i.e.
+             those containing a colon or consisting solely of digits, dots and
+             wildcards with at least one digit and one dot (such as
+             192.0.2.*), are only ever compared against numeric addresses and
+             never against requested host names.  The wildcard M-bM-^@M-^X*M-bM-^@M-^Y can also be
+             used in place of a port number to allow all ports.  By default
+             all port forwarding listen requests are permitted.  Note that the
+             GatewayPorts option may further restrict which addresses may be
+             listened on: if GatewayPorts is set to yes then the listener is
+             bound to the wildcard address and the request is refused unless
+             the wildcard address is permitted.  Note also that ssh(1) will
+             request a listen host of M-bM-^@M-^\localhostM-bM-^@M-^] if no listen host was
+             specifically requested, and this name is treated differently to
+             explicit localhost addresses of M-bM-^@M-^\127.0.0.1M-bM-^@M-^] and M-bM-^@M-^\::1M-bM-^@M-^].
 
      PermitOpen
              Specifies the destinations to which TCP port forwarding is
@@ -983,10 +1021,13 @@ DESCRIPTION
              yes.
 
      PerSourceMaxStartups
-             Specifies the number of unauthenticated connections allowed from
-             a given source address, or M-bM-^@M-^\noneM-bM-^@M-^] if there is no limit.  This
-             limit is applied in addition to MaxStartups, whichever is lower.
-             The default is none.
+             Specifies the maximum number of concurrent unauthenticated
+             connections allowed from each source address or set of source
+             addresses, or M-bM-^@M-^\noneM-bM-^@M-^] if there is no limit.  Adjacent addresses
+             may be grouped together by adjusting PerSourceNetBlockSize.  This
+             limit is applied in addition to MaxStartups, whichever is lower,
+             after which additional connections will be refused.  The default
+             is none.
 
      PerSourceNetBlockSize
              Specifies the number of bits of source address that are grouped
@@ -1116,23 +1157,32 @@ DESCRIPTION
              character, then the specified algorithms will be placed at the
              head of the default set.  The default for this option is:
 
-                ssh-ed25519-cert-v01@openssh.com,
-                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa87-p384-cert,
                 ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 ecdsa-sha2-nistp521-cert-v01@openssh.com,
+                ssh-ed25519-cert-v01@openssh.com,
+                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 sk-ssh-ed25519-cert-v01@openssh.com,
                 sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 rsa-sha2-512-cert-v01@openssh.com,
                 rsa-sha2-256-cert-v01@openssh.com,
-                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa44-ed25519,
+                ssh-mldsa87-p384,
+                ecdsa-sha2-nistp384,
+                ecdsa-sha2-nistp521,
                 ssh-ed25519,
-                ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
+                ecdsa-sha2-nistp256,
+                sk-ecdsa-sha2-nistp384@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
                 sk-ssh-ed25519@openssh.com,
                 sk-ecdsa-sha2-nistp256@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
-                rsa-sha2-512,rsa-sha2-256,
-                ssh-mldsa44-ed25519
+                rsa-sha2-512,
+                rsa-sha2-256
 
              The list of available signature algorithms may also be obtained
              using "ssh -Q PubkeyAcceptedAlgorithms".
@@ -1144,12 +1194,12 @@ DESCRIPTION
              and max-pk-ok.
 
              The touch-required option causes public key authentication using
-             a FIDO authenticator algorithm (i.e. ecdsa-sk or ed25519-sk) to
-             always require the signature to attest that a physically present
-             user explicitly confirmed the authentication (usually by touching
-             the authenticator).  By default, sshd(8) requires user presence
-             unless overridden with an authorized_keys option.  The
-             touch-required flag disables this override.
+             a FIDO authenticator algorithm (i.e. ecdsa-sk, ecdsa384-sk or
+             ed25519-sk) to always require the signature to attest that a
+             physically present user explicitly confirmed the authentication
+             (usually by touching the authenticator).  By default, sshd(8)
+             requires user presence unless overridden with an authorized_keys
+             option.  The touch-required flag disables this override.
 
              The verify-required option requires a FIDO key signature attest
              that the user was verified, e.g. via a PIN.
@@ -1355,6 +1405,11 @@ DESCRIPTION
              not host names may be used in ~/.ssh/authorized_keys from and
              sshd_config Match Host directives.
 
+             Resolved host names are never compared against patterns that can
+             only match addresses, i.e. those containing a colon or slash, or
+             consisting solely of digits, dots and wildcards with at least one
+             digit and one dot (such as 192.0.2.*).
+
      UsePAM  Enables the Pluggable Authentication Module interface.  If set to
              yes this will enable PAM authentication using
              KbdInteractiveAuthentication and PasswordAuthentication in
@@ -1456,8 +1511,8 @@ TOKENS
 
            %%    A literal M-bM-^@M-^X%M-bM-^@M-^Y.
            %C    Identifies the connection endpoints, containing four space-
-                 separated values: client address, client port number, server
-                 address, and server port number.
+                 separated values: server address, server port number, client
+                 address and client port number,
            %D    The routing domain in which the incoming connection was
                  received.
            %F    The fingerprint of the CA key.
@@ -1505,4 +1560,4 @@ AUTHORS
      versions 1.5 and 2.0.  Niels Provos and Markus Friedl contributed support
      for privilege separation.
 
-OpenBSD 8.0                   September 17, 2026                SSHD_CONFIG(5)
+OpenBSD 8.0                    December 20, 2026                SSHD_CONFIG(5)

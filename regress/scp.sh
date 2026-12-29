@@ -1,4 +1,4 @@
-#	$OpenBSD: scp.sh,v 1.20 2025/10/13 00:55:09 djm Exp $
+#	$OpenBSD: scp.sh,v 1.25 2026/12/23 22:38:24 djm Exp $
 #	Placed in the Public Domain.
 
 tid="scp"
@@ -39,6 +39,10 @@ forest() {
 	mkdir ${DIR}/subdir
 	cp ${DATA} ${DIR}/subdir/copy
 	ln -s ${DIR}/subdir ${DIR}/subdir-sym
+
+	# Some diff -r implementations mistake the second visit to subdir
+	# for a loop. Compare against a copy with the links followed.
+	cp -RL ${DIR} ${COPY2} || fatal "copy of reference tree failed"
 }
 
 for mode in scp sftp ; do
@@ -110,21 +114,21 @@ for mode in scp sftp ; do
 	verbose "$tag: recursive local dir to remote dir"
 	forest
 	$SCP $scpopts -r ${DIR} somehost:${DIR2} || fail "copy failed"
-	diff ${DIFFOPT} ${DIR} ${DIR2} || fail "corrupted copy"
+	diff ${DIFFOPT} ${COPY2} ${DIR2} || fail "corrupted copy"
 
 	verbose "$tag: recursive local dir to local dir"
 	forest
 	rm -rf ${DIR2}
 	cp ${DATA} ${DIR}/copy
 	$SCP $scpopts -r ${DIR} ${DIR2} || fail "copy failed"
-	diff ${DIFFOPT} ${DIR} ${DIR2} || fail "corrupted copy"
+	diff ${DIFFOPT} ${COPY2} ${DIR2} || fail "corrupted copy"
 
 	verbose "$tag: recursive remote dir to local dir"
 	forest
 	rm -rf ${DIR2}
 	cp ${DATA} ${DIR}/copy
 	$SCP $scpopts -r somehost:${DIR} ${DIR2} || fail "copy failed"
-	diff ${DIFFOPT} ${DIR} ${DIR2} || fail "corrupted copy"
+	diff ${DIFFOPT} ${COPY2} ${DIR2} || fail "corrupted copy"
 
 	verbose "$tag: unmatched glob file local->remote"
 	scpclean
@@ -182,6 +186,7 @@ for mode in scp sftp ; do
 		scpclean
 		$SCP -r $scpopts somehost:${DATA} ${DIR2} >/dev/null 2>/dev/null
 		[ -d ${DIR}/dotpathdir ] && fail "allows dir creation outside of subdir"
+		[ -e ${DIR2}/extrafile ] && fail "allows unauth object creation in recursive mode"
 
 		scpclean
 		$SCP -pr $scpopts somehost:${DATA} ${DIR2} >/dev/null 2>/dev/null
@@ -192,6 +197,23 @@ for mode in scp sftp ; do
 		[ -e ${DIR2}/extrafile ] && fail "allows unauth object creation"
 		rm -f ${DIR2}/extrafile
 	done
+	if test $mode = scp ; then
+		verbose "$tag: disallow overlong error record injection"
+		SCPTESTMODE=badserver_longerr
+		export SCPTESTMODE
+		scpclean
+		$SCP -r $scpopts somehost:${DATA} ${DIR2} >/dev/null 2>/dev/null
+		[ -e ${DIR2}/extrafile ] && fail "allows injection via overlong error record"
+		rm -f ${DIR2}/extrafile
+	fi
+	unset SCPTESTMODE
+
+	verbose "$tag: disallow bad server dotfile for wildcard"
+	SCPTESTMODE=badserver_8
+	export DIR SCPTESTMODE
+	scpclean
+	$SCP $scpopts somehost:${DIR}/\* ${DIR2} >/dev/null 2>/dev/null
+	[ -e ${DIR2}/.dotfile ] && fail "allows dotfile not matched by wildcard"
 
 	verbose "$tag: detect non-directory target"
 	scpclean
@@ -206,12 +228,21 @@ for mode in scp sftp ; do
 	verbose "$tag: recursive local .. to remote dir"
 	forest
 	$SCP $scpopts -r ${DIR}/subdir/.. somehost:${DIR2} || fail "copy failed"
-	diff ${DIFFOPT} ${DIR} ${DIR2} || fail "corrupted copy"
+	diff ${DIFFOPT} ${COPY2} ${DIR2} || fail "corrupted copy"
 
 	verbose "$tag: recursive remote .. to local dir"
 	forest
 	$SCP $scpopts -r somehost:${DIR}/subdir/.. ${DIR2} || fail "copy failed"
-	diff ${DIFFOPT} ${DIR} ${DIR2} || fail "corrupted copy"
+	diff ${DIFFOPT} ${COPY2} ${DIR2} || fail "corrupted copy"
+
+	verbose "$tag: recursive remote .* glob to local dir"
+	forest
+	mkdir ${DIR2}
+	cp ${DATA} ${DIR}/subdir/.dotfile
+	$SCP $scpopts -r somehost:${DIR}/subdir/.\* ${DIR2} || fail "copy failed"
+	cmp ${DATA} ${DIR2}/.dotfile || fail "corrupted copy"
+	test -e ${DIR2}/copy && fail "glob matched . or .."
+	test -e ${DIR2}/subdir && fail "glob matched .."
 done
 
 scpclean

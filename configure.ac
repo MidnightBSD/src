@@ -53,17 +53,11 @@ AC_CHECK_TOOLS([AR], [ar])
 AC_PATH_PROG([CAT], [cat])
 AC_PATH_PROG([KILL], [kill])
 AC_PATH_PROG([SED], [sed])
-AC_PATH_PROG([TEST_MINUS_S_SH], [bash])
-AC_PATH_PROG([TEST_MINUS_S_SH], [ksh])
-AC_PATH_PROG([TEST_MINUS_S_SH], [sh])
-AC_PATH_PROG([SH], [bash])
-AC_PATH_PROG([SH], [ksh])
-AC_PATH_PROG([SH], [sh])
+AC_PATH_PROGS([POSIX_SHELL], [bash ksh sh])
 AC_PATH_PROG([GROFF], [groff])
 AC_PATH_PROGS([NROFF], [nroff awf])
 AC_PATH_PROG([MANDOC], [mandoc])
 AC_PATH_TOOL([PKGCONFIG], [pkg-config], [no])
-AC_SUBST([TEST_SHELL], [sh])
 
 dnl select manpage formatter to be used to build "cat" format pages.
 if test "x$MANDOC" != "x" ; then
@@ -174,6 +168,7 @@ AC_COMPILE_IFELSE([AC_LANG_SOURCE([[int main(void) { return 0; }]])],
 )
 CFLAGS="$saved_CFLAGS"
 
+CFLAGS_EXTRA=
 if test "$GCC" = "yes" || test "$GCC" = "egcs"; then
 	AC_MSG_CHECKING([gcc version])
 	GCC_VER=`$CC -v 2>&1 | $AWK '/gcc version /{print $3}'`
@@ -201,7 +196,9 @@ if test "$GCC" = "yes" || test "$GCC" = "egcs"; then
 	OSSH_CHECK_CFLAG_COMPILE([-pipe])
 	OSSH_CHECK_CFLAG_COMPILE([-Wunknown-warning-option])
 	OSSH_CHECK_CFLAG_COMPILE([-Wno-error=discarded-qualifiers])
+	OSSH_CHECK_CFLAG_COMPILE([-Wno-error=incompatible-pointer-types-discards-qualifiers])
 	OSSH_CHECK_CFLAG_COMPILE([-Wno-error=format-truncation])
+	OSSH_CHECK_CFLAG_COMPILE([-Wno-error=missing-field-initializers])
 	OSSH_CHECK_CFLAG_COMPILE([-Qunused-arguments])
 	OSSH_CHECK_CFLAG_COMPILE([-Wall])
 	OSSH_CHECK_CFLAG_COMPILE([-Wextra])
@@ -226,7 +223,13 @@ if test "$GCC" = "yes" || test "$GCC" = "egcs"; then
 	# that can overflow. We must check that the result of enabling it
 	# actually links. The test program compiled/linked includes a number
 	# of integer operations that should exercise this.
+	trapv_saved_CFLAGS="$CFLAGS"
 	OSSH_CHECK_CFLAG_LINK([-ftrapv])
+	if test "x$CFLAGS" != "x$trapv_saved_CFLAGS"; then
+		# Build the imported crypto code without this extra flag.
+		CFLAGS="$trapv_saved_CFLAGS"
+		CFLAGS_EXTRA="-ftrapv"
+	fi
 	# clang 15 seems to have a bug in -fzero-call-used-regs=all.  See
 	# https://bugzilla.mindrot.org/show_bug.cgi?id=3475 and
 	# https://github.com/llvm/llvm-project/issues/59242
@@ -465,6 +468,7 @@ if test "x$ac_cv_header_sys_stat_h" != "xyes"; then
 fi
 
 AC_CHECK_HEADERS([ \
+	arpa/nameser_compat.h \
 	blf.h \
 	bstring.h \
 	crypt.h \
@@ -487,6 +491,7 @@ AC_CHECK_HEADERS([ \
 	maillock.h \
 	ndir.h \
 	net/if_tun.h \
+	net/tun/if_tun.h \
 	netdb.h \
 	pam/pam_appl.h \
 	pty.h \
@@ -862,6 +867,15 @@ int main(void) { if (NSVersionOfRunTimeLibrary("System") >= (60 << 16))
 *-*-dragonfly*)
 	SSHDLIBS="$SSHDLIBS"
 	TEST_MALLOC_OPTIONS="AFGJPRX"
+	AC_DEFINE([LOCKED_PASSWD_PREFIX], ["*LOCKED*"], [Account locked with pw(1)])
+	AC_DEFINE([SSH_TUN_FREEBSD], [1], [Open tunnel devices the FreeBSD way])
+	AC_DEFINE([SSH_TUN_COMPAT_AF], [1],
+	    [Use tunnel device compatibility to OpenBSD])
+	# DragonFly doesn't have "struct lastlog" but supports utmpx similar to
+	# FreeBSD.
+	SKIP_DISABLE_LASTLOG_DEFINE=yes
+	# DragonFly uses UTX_DB_LASTLOGX for setutxdb() to get lastlog entries.
+	CFLAGS="$CFLAGS -DUTXDB_LASTLOGIN=UTX_DB_LASTLOGX"
 	;;
 *-*-haiku*)
 	LIBS="$LIBS -lbsd "
@@ -977,6 +991,12 @@ int main(void) { if (NSVersionOfRunTimeLibrary("System") >= (60 << 16))
 	AC_DEFINE([_PATH_BTMP], ["/var/log/btmp"], [log for bad login attempts])
 	AC_DEFINE([USE_BTMP])
 	AC_DEFINE([LINUX_OOM_ADJUST], [1], [Adjust Linux out-of-memory killer])
+	AC_CHECK_HEADERS([linux/magic.h])
+	AC_DEFINE([LINUX_NO_PROCFS], [1],
+		[Refuse opening files on procfs in sftp-server on Linux])
+	AC_DEFINE([SSH_INACT_STYLE_DAYS_AFTER_EXPIRY], [1],
+		[Define if shadow password sp_inact is interpreted as the
+		number of days after password expiry to lock an account])
 	AC_ARG_WITH([linux-memlock-onfault],
 		[  --with-linux-memlock-onfault Enables memory locking on Linux],
 		[
@@ -1137,6 +1157,7 @@ mips-sony-bsd|mips-sony-newsos4)
 	TEST_MALLOC_OPTIONS="AJRX"
 	;;
 *-*-freebsd*)
+	SKIP_DISABLE_LASTLOG_DEFINE=yes
 	AC_DEFINE([LOCKED_PASSWD_PREFIX], ["*LOCKED*"], [Account locked with pw(1)])
 	AC_DEFINE([SSH_TUN_FREEBSD], [1], [Open tunnel devices the FreeBSD way])
 	AC_DEFINE([SSH_TUN_COMPAT_AF], [1],
@@ -1271,7 +1292,6 @@ if (setsockopt(s, IPPROTO_IP, IP_TOS, &one, sizeof(one)) == -1)
 		fi
 		],
 	)
-	TEST_SHELL=$SHELL	# let configure find us a capable shell
 	;;
 *-*-sunos4*)
 	CPPFLAGS="$CPPFLAGS -DSUNOS4"
@@ -1316,7 +1336,6 @@ if (setsockopt(s, IPPROTO_IP, IP_TOS, &one, sizeof(one)) == -1)
 	AC_DEFINE([BROKEN_SETREGID])
 	AC_DEFINE([PASSWD_NEEDS_USERNAME], [1], [must supply username to passwd])
 	AC_DEFINE([LOCKED_PASSWD_STRING], ["*LK*"])
-	TEST_SHELL=$SHELL	# let configure find us a capable shell
 	;;
 # UnixWare 7.x, OpenUNIX 8
 *-*-sysv5*)
@@ -1329,7 +1348,6 @@ if (setsockopt(s, IPPROTO_IP, IP_TOS, &one, sizeof(one)) == -1)
 	AC_DEFINE([BROKEN_SETREGID])
 	AC_DEFINE([PASSWD_NEEDS_USERNAME])
 	AC_DEFINE([BROKEN_TCGETATTR_ICANON])
-	TEST_SHELL=$SHELL	# let configure find us a capable shell
 	case "$host" in
 	*-*-sysv5SCO_SV*)	# SCO OpenServer 6.x
 		maildir=/var/spool/mail
@@ -1369,7 +1387,6 @@ if (setsockopt(s, IPPROTO_IP, IP_TOS, &one, sizeof(one)) == -1)
 	AC_DEFINE([PASSWD_NEEDS_USERNAME])
 	AC_CHECK_FUNCS([getluid setluid])
 	MANTYPE=man
-	TEST_SHELL=$SHELL	# let configure find us a capable shell
 	SKIP_DISABLE_LASTLOG_DEFINE=yes
 	;;
 *-dec-osf*)
@@ -1840,8 +1857,8 @@ fi
 
 # Check whether user wants to use ldns
 LDNS_MSG="no"
-AC_ARG_WITH(ldns,
-	[  --with-ldns[[=PATH]]      Use ldns for DNSSEC support (optionally in PATH)],
+AC_ARG_WITH([experimental-ldns],
+	[  --with-experimental-ldns[[=PATH]] Use experimental ldns DNSSEC support (optionally in PATH)],
 	[
 	ldns=""
 	if test "x$withval" = "xyes" ; then
@@ -2095,6 +2112,56 @@ AC_COMPILE_IFELSE(
 CFLAGS="$SAVED_CFLAGS"
 AC_SUBST([PICFLAG])
 
+use_asr=auto
+AC_ARG_WITH([asr],
+	[  --with-asr              Enable asynchronous resolver support (auto|yes|no)],
+	[
+		case "$withval" in
+		auto|yes|no)
+			use_asr="$withval"
+			;;
+		*)
+			AC_MSG_ERROR([Invalid --with-asr option: $withval (expected auto, yes or no)])
+			;;
+		esac
+	]
+)
+rm -f "$COMPATINCLUDESDIR/asr.h"
+LIBASR=""
+ASR_MSG="no"
+if test "x$use_asr" != "xno"; then
+	AC_CACHE_CHECK([for the OpenBSD asynchronous resolver API], [ac_cv_have_asr], [
+		AC_LINK_IFELSE([AC_LANG_PROGRAM([[
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netdb.h>
+#include <asr.h>
+		]], [[
+			struct asr_query *q;
+			struct asr_result ar;
+			q = getaddrinfo_async("localhost", "22", 0, 0);
+			if (q != 0 && asr_run(q, &ar) == 0)
+				asr_abort(q);
+		]])], [ac_cv_have_asr=yes], [ac_cv_have_asr=no])
+	])
+	AC_MSG_CHECKING([whether the ASR API will be used])
+	if test "x$ac_cv_have_asr" = "xyes"; then
+		AC_DEFINE([WITH_ASR], [1], [Use the asynchronous resolver API])
+		ASR_MSG="yes (system)"
+	elif test "x$use_asr" = "xyes"; then
+		AC_DEFINE([WITH_ASR], [1], [Use the asynchronous resolver API])
+		AC_DEFINE([WITH_LIBASR], [1], [Use bundled libasr])
+		COMPATINCLUDES="$COMPATINCLUDESDIR"
+		mkdir -p "$COMPATINCLUDES"
+		echo '#include "openbsd-compat/libasr/asr.h"' >"$COMPATINCLUDES/asr.h"
+		mkdir -p openbsd-compat/libasr
+		LIBASR='$(LIBASR_OBJS)'
+		ASR_MSG="yes (bundled)"
+	fi
+	AC_MSG_RESULT([$ASR_MSG])
+fi
+AC_SUBST([LIBASR])
+
 dnl    Checks for library functions. Please keep in alphabetical order
 AC_CHECK_FUNCS([ \
 	auth_hostok \
@@ -2130,6 +2197,7 @@ AC_CHECK_FUNCS([ \
 	fchmodat \
 	fchown \
 	fchownat \
+	fgetln \
 	flock \
 	fnmatch \
 	freeaddrinfo \
@@ -2143,6 +2211,7 @@ AC_CHECK_FUNCS([ \
 	getentropy \
 	getexecpath \
 	getgrouplist \
+	getifaddrs \
 	getline \
 	getnameinfo \
 	getopt \
@@ -2159,6 +2228,7 @@ AC_CHECK_FUNCS([ \
 	inet_ntoa \
 	inet_ntop \
 	innetgr \
+	issetugid \
 	killpg \
 	llabs \
 	localtime_r \
@@ -3362,6 +3432,17 @@ if test "x$openssl" = "xyes" ; then
 	aws-lc|boringssl)
 		# Brainpool does not work with AWC-LS or BoringSSL.
 		unsupported_algorithms="$unsupported_algorithms mlkem768brainpoolp256r1-sha256"
+
+		# BoringSSL removed these in exports in commit 625475f
+		# Assume they are no larger than they were when removed.
+		AC_CHECK_DECL([OPENSSL_RSA_SMALL_MODULUS_BITS], [],
+		    AC_DEFINE([OPENSSL_RSA_SMALL_MODULUS_BITS], [3072],
+			[BoringSSL/AWS-LC does not provide this]),
+		    [[#include <openssl/rsa.h>]])
+		AC_CHECK_DECL([OPENSSL_RSA_MAX_PUBEXP_BITS], [],
+		    AC_DEFINE([OPENSSL_RSA_MAX_PUBEXP_BITS], [64],
+			[BoringSSL/AWS-LC does not provide this]),
+		    [[#include <openssl/rsa.h>]])
 		;;
 	*)
 		AC_CHECK_DECL([NID_brainpoolP256r1],
@@ -3575,7 +3656,7 @@ AC_ARG_WITH([prngd-socket],
 			AC_MSG_CHECKING([for PRNGD/EGD socket])
 			# Insert other locations here
 			for sock in /var/run/egd-pool /dev/egd-pool /etc/entropy; do
-				if test -r $sock && $TEST_MINUS_S_SH -c "test -S $sock -o -p $sock" ; then
+				if test -r $sock && $POSIX_SHELL -c "test -S $sock -o -p $sock" ; then
 					PRNGD_SOCKET="$sock"
 					AC_DEFINE_UNQUOTED([PRNGD_SOCKET], ["$PRNGD_SOCKET"])
 					break;
@@ -4599,6 +4680,13 @@ AC_CHECK_MEMBER([struct sockaddr_in.sin_len],
     ]])]
 )
 
+AC_CHECK_MEMBERS([struct sockaddr.sa_len, struct sockaddr_storage.ss_len,
+	struct sockaddr_in.sin_len, struct sockaddr_in6.sin6_len], [], [], [[
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+]])
+
 AC_CACHE_CHECK([for ss_family field in struct sockaddr_storage],
 		ac_cv_have_ss_family_in_struct_ss, [
 	AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
@@ -4855,7 +4943,8 @@ AC_SEARCH_LIBS([getrrsetbyname], [resolv],
 		AC_CHECK_MEMBER([HEADER.ad],
 			[AC_DEFINE([HAVE_HEADER_AD], [1],
 			    [Define if HEADER.ad exists in arpa/nameser.h])], ,
-			[#include <arpa/nameser.h>])
+			[#include <sys/types.h>
+			#include <arpa/nameser.h>])
 	])
 
 AC_MSG_CHECKING([if struct __res_state _res is an extern])
@@ -5727,7 +5816,9 @@ dnl wtmpx detection
 AC_MSG_CHECKING([if your system defines WTMPX_FILE])
 AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
 #include <sys/types.h>
+#ifdef HAVE_UTMP_H
 #include <utmp.h>
+#endif
 #ifdef HAVE_UTMPX_H
 #include <utmpx.h>
 #endif
@@ -5825,7 +5916,9 @@ LDFLAGS_NOPIE=`echo "$LDFLAGS" | sed 's/^-pie //;s/ -pie//g'`
 CFLAGS_NOPIE=`echo "$CFLAGS" | sed 's/^-fPIE //;s/ -fPIE//g'`
 AC_SUBST([LDFLAGS_NOPIE])
 AC_SUBST([CFLAGS_NOPIE])
+AC_SUBST([CFLAGS_EXTRA])
 AC_SUBST([COMPATINCLUDES])
+AC_SUBST([POSIX_SHELL])
 
 AC_EXEEXT
 AC_CONFIG_FILES([Makefile buildpkg.sh opensshd.init openssh.xml \
@@ -5876,6 +5969,7 @@ echo "                 KerberosV support: $KRB5_MSG"
 echo "                   SELinux support: $SELINUX_MSG"
 echo "                   libedit support: $LIBEDIT_MSG"
 echo "                   libldns support: $LDNS_MSG"
+echo "                    libasr support: $ASR_MSG"
 echo "  Solaris process contract support: $SPC_MSG"
 echo "           Solaris project support: $SP_MSG"
 echo "         Solaris privilege support: $SPP_MSG"
@@ -5891,7 +5985,7 @@ echo ""
 
 echo "              Host: ${host}"
 echo "          Compiler: ${CC}"
-echo "    Compiler flags: ${CFLAGS}"
+echo "    Compiler flags: ${CFLAGS} ${CFLAGS_EXTRA}"
 echo "Preprocessor flags: ${CPPFLAGS}"
 echo "      Linker flags: ${LDFLAGS}"
 echo "         Libraries: ${LIBS}"
@@ -5939,5 +6033,13 @@ if test "x$no_fd_passing" = "x1" -a "x$is_cygwin" != "x1" ; then
 	echo "WARNING: support for platforms that lack file descriptor passing"
 	echo "and that also require root privileges for PTY allocation will be "
 	echo "deprecated in a future OpenSSH release."
+fi
+
+if test "x$LDNS_MSG" = "xyes" ; then
+	echo "WARNING: OpenSSH's LDNS integration allows a number of"
+	echo "configuration-dependent impersonation attacks. Support for LDNS"
+	echo "in OpenSSH remains experimental and not recommended for"
+	echo "production use until these problems are resolved."
+	echo ""
 fi
 

@@ -59,10 +59,27 @@ DESCRIPTION
      -H      Hash all hostnames and addresses in the output.  Hashed names may
              be used normally by ssh(1) and sshd(8), but they do not reveal
              identifying information should the file's contents be disclosed.
+             This option also suppresses the comments containing the server
+             host name and banner, as if -q had been specified.
 
      -O option
-             Specify a key/value option.  At present, only a single option is
-             supported:
+             Specify a key/value option.  The following options are supported:
+
+             json    Print one JSON object per line for each successful
+                     connection instead of known_hosts(5) lines.  The object
+                     contains the server's identification string, the
+                     algorithm lists from its key exchange proposal, the
+                     algorithms that were negotiated and the host key that the
+                     server presented.  The list of host key algorithms in the
+                     proposal (M-bM-^@M-^\server_host_key_algsM-bM-^@M-^]) names all host key
+                     types the server offers, not only the one that was
+                     retrieved.  The lists appear in the order of the fields
+                     of the SSH_MSG_KEXINIT message in RFC 4253 section 7.1,
+                     with M-bM-^@M-^\ctosM-bM-^@M-^] and M-bM-^@M-^\stocM-bM-^@M-^] standing for the client-to-server
+                     and server-to-client directions.  For certificate host
+                     keys (see -c) the serial number, key ID, list of
+                     principals, validity interval, signature algorithm and
+                     the CA key are included too.
 
              hashalg=algorithm
                      Selects a hash algorithm to use when printing SSHFP
@@ -84,9 +101,10 @@ DESCRIPTION
 
      -t type
              Specify the type of the key to fetch from the scanned hosts.  The
-             possible values are M-bM-^@M-^\ecdsaM-bM-^@M-^], M-bM-^@M-^\ed25519M-bM-^@M-^], M-bM-^@M-^\ecdsa-skM-bM-^@M-^], M-bM-^@M-^\ed25519-skM-bM-^@M-^],
-             or M-bM-^@M-^\rsaM-bM-^@M-^].  Multiple values may be specified by separating them
-             with commas.  The default is to fetch all the above key types.
+             possible values are M-bM-^@M-^\ecdsaM-bM-^@M-^], M-bM-^@M-^\ed25519M-bM-^@M-^], M-bM-^@M-^\ecdsa-skM-bM-^@M-^],
+             M-bM-^@M-^\ecdsa384-skM-bM-^@M-^], M-bM-^@M-^\ed25519-skM-bM-^@M-^], M-bM-^@M-^\mldsa44-ed25519M-bM-^@M-^], M-bM-^@M-^\mldsa87-p384M-bM-^@M-^] or
+             M-bM-^@M-^\rsaM-bM-^@M-^].  Multiple values may be specified by separating them with
+             commas.  The default is to fetch all the above key types.
 
      -v      Verbose mode: print debugging messages about progress.
 
@@ -126,4 +144,4 @@ AUTHORS
      Davison <wayned@users.sourceforge.net> added support for protocol version
      2.
 
-OpenBSD 8.0                      June 26, 2026                  SSH-KEYSCAN(1)
+OpenBSD 8.0                    December 23, 2026                SSH-KEYSCAN(1)

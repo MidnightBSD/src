@@ -86,9 +86,10 @@ DESCRIPTION
              be given if sshd is not run as root (as the normal host key files
              are normally not readable by anyone but root).  The default is
              /etc/ssh/ssh_host_ecdsa_key, /etc/ssh/ssh_host_ed25519_key,
-             /etc/ssh/ssh_host_mldsa44_ed25519_key and
-             /etc/ssh/ssh_host_rsa_key.  It is possible to have multiple host
-             key files for the different host key algorithms.
+             /etc/ssh/ssh_host_mldsa44_ed25519_key,
+             /etc/ssh/ssh_host_mldsa87_p384_key and /etc/ssh/ssh_host_rsa_key.
+             It is possible to have multiple host key files for the different
+             host key algorithms.
 
      -i      Specifies that sshd is being run from inetd(8).
 
@@ -243,6 +244,9 @@ SSHRC
      If this file does not exist, /etc/ssh/sshrc is run, and if that does not
      exist either, xauth is used to add the cookie.
 
+     None of these are run for sessions that are forced to use the in-process
+     internal-sftp server.
+
 AUTHORIZED_KEYS FILE FORMAT
      AuthorizedKeysFile specifies the files containing public keys for public
      key authentication; if this option is not specified, the default is
@@ -253,23 +257,25 @@ AUTHORIZED_KEYS FILE FORMAT
      options field is optional.  The supported key types are:
 
            sk-ecdsa-sha2-nistp256@openssh.com
+           sk-ecdsa-sha2-nistp384@openssh.com
            ecdsa-sha2-nistp256
            ecdsa-sha2-nistp384
            ecdsa-sha2-nistp521
            sk-ssh-ed25519@openssh.com
            ssh-ed25519
            ssh-mldsa44-ed25519
+           ssh-mldsa87-p384
            ssh-rsa
 
      The comment field is not used for anything (but may be convenient for the
      user to identify the key).
 
      Note that lines in this file can be several hundred bytes long (because
-     of the size of the public key encoding) up to a limit of 8 kilobytes,
-     which permits RSA keys up to 16 kilobits.  You don't want to type them
-     in; instead, copy the id_ecdsa.pub, id_ecdsa_sk.pub, id_ed25519.pub,
-     id_ed25519_sk.pub, id_mldsa44_ed25519.pub, or the id_rsa.pub file and
-     edit it.
+     of the size of the public key encoding) up to a limit of 256 kilobytes;
+     longer lines are ignored.  You don't want to type them in; instead, copy
+     the id_ecdsa.pub, id_ecdsa384_sk.pub, id_ecdsa_sk.pub, id_ed25519.pub,
+     id_ed25519_sk.pub, id_mldsa44_ed25519.pub, id_mldsa87_p384.pub, or the
+     id_rsa.pub file and edit it.
 
      sshd enforces a minimum RSA key modulus size of 1024 bits.
 
@@ -372,13 +378,20 @@ AUTHORIZED_KEYS FILE FORMAT
              IPv6 addresses can be specified by enclosing the address in
              square brackets.  Multiple permitlisten options may be applied
              separated by commas.  Hostnames may include wildcards as
-             described in the PATTERNS section in ssh_config(5).  A port
-             specification of * matches any port.  Note that the setting of
-             GatewayPorts may further restrict listen addresses.  Note that
-             ssh(1) will send a hostname of M-bM-^@M-^\localhostM-bM-^@M-^] if a listen host was
-             not specified when the forwarding was requested, and that this
-             name is treated differently to the explicit localhost addresses
-             M-bM-^@M-^\127.0.0.1M-bM-^@M-^] and M-bM-^@M-^\::1M-bM-^@M-^].
+             described in the PATTERNS section in ssh_config(5).  Patterns
+             that can only match addresses, i.e. those containing a colon or
+             consisting solely of digits, dots and wildcards with at least one
+             digit and one dot (such as 192.0.2.*), are only ever compared
+             against numeric addresses and never against requested host names.
+             A port specification of * matches any port.  Note that the
+             setting of GatewayPorts may further restrict listen addresses: if
+             GatewayPorts is set to yes then the listener is bound to the
+             wildcard address and the request is refused unless the wildcard
+             address is permitted.  Note that ssh(1) will send a hostname of
+             M-bM-^@M-^\localhostM-bM-^@M-^] if a listen host was not specified when the
+             forwarding was requested, and that this name is treated
+             differently to the explicit localhost addresses M-bM-^@M-^\127.0.0.1M-bM-^@M-^] and
+             M-bM-^@M-^\::1M-bM-^@M-^].
 
      permitopen="host:port"
              Limit local port forwarding with the ssh(1) -L option such that
@@ -407,12 +420,13 @@ AUTHORIZED_KEYS FILE FORMAT
      no-touch-required
              Do not require demonstration of user presence for signatures made
              using this key.  This option only makes sense for the FIDO
-             authenticator algorithms ecdsa-sk and ed25519-sk.
+             authenticator algorithms ecdsa-sk, ecdsa384-sk and ed25519-sk.
 
      verify-required
              Require that signatures made using this key attest that they
              verified the user, e.g. via a PIN.  This option only makes sense
-             for the FIDO authenticator algorithms ecdsa-sk and ed25519-sk.
+             for the FIDO authenticator algorithms ecdsa-sk, ecdsa384-sk and
+             ed25519-sk.
 
      restrict
              Enable all restrictions, i.e. disable port, agent and X11
@@ -512,7 +526,8 @@ SSH_KNOWN_HOSTS FILE FORMAT
      stolen.  Revoked keys are specified by including the M-bM-^@M-^\@revokedM-bM-^@M-^] marker at
      the beginning of the key line, and are never accepted for authentication
      or as certification authorities, but instead will produce a warning from
-     ssh(1) when they are encountered.
+     ssh(1) when they are encountered.  It is recommended that revoked keys
+     are listed with a wildcard M-bM-^@M-^X*M-bM-^@M-^Y hostname where practical.
 
      It is permissible (but not recommended) to have several lines or
      different host keys for the same names.  This will inevitably happen when
@@ -571,11 +586,11 @@ FILES
              for the user, and not accessible by others.
 
      ~/.ssh/authorized_keys
-             Lists the public keys (ECDSA, Ed25519, RSA) that can be used for
-             logging in as this user.  The format of this file is described
-             above.  The content of the file is not highly sensitive, but the
-             recommended permissions are read/write for the user, and not
-             accessible by others.
+             Lists the public keys that can be used for logging in as this
+             user.  The format of this file is described above.  The content
+             of the file is not highly sensitive, but the recommended
+             permissions are read/write for the user, and not accessible by
+             others.
 
              If this file, the ~/.ssh directory, or the user's home directory
              are writable by other users, then the file could be modified or
@@ -630,6 +645,7 @@ FILES
      /etc/ssh/ssh_host_ecdsa_key
      /etc/ssh/ssh_host_ed25519_key
      /etc/ssh/ssh_host_mldsa44_ed25519_key
+     /etc/ssh/ssh_host_mldsa87_p384_key
      /etc/ssh/ssh_host_rsa_key
              These files contain the private parts of the host keys.  These
              files should only be owned by root, readable only by root, and
@@ -639,6 +655,7 @@ FILES
      /etc/ssh/ssh_host_ecdsa_key.pub
      /etc/ssh/ssh_host_ed25519_key.pub
      /etc/ssh/ssh_host_mldsa44_ed25519_key.pub
+     /etc/ssh/ssh_host_mldsa87_p384_key.pub
      /etc/ssh/ssh_host_rsa_key.pub
              These files contain the public parts of the host keys.  These
              files should be world-readable but writable only by root.  Their
@@ -683,10 +700,16 @@ SEE ALSO
 
 AUTHORS
      OpenSSH is a derivative of the original and free ssh 1.2.12 release by
-     Tatu Ylonen.  Aaron Campbell, Bob Beck, Markus Friedl, Niels Provos, Theo
-     de Raadt and Dug Song removed many bugs, re-added newer features and
-     created OpenSSH.  Markus Friedl contributed the support for SSH protocol
-     versions 1.5 and 2.0.  Niels Provos and Markus Friedl contributed support
-     for privilege separation.
+     Tatu Ylonen.
+     Aaron Campbell,
+     Bob Beck,
+     Markus Friedl,
+     Niels Provos,
+     Theo de Raadt and
+     Dug Song removed many bugs, re-added newer features and created OpenSSH.
+     Markus Friedl contributed the support for SSH protocol versions 1.5 and
+     2.0.
+     Niels Provos and
+     Markus Friedl contributed support for privilege separation.
 
-OpenBSD 8.0                    September 2, 2026                       SSHD(8)
+OpenBSD 8.0                    December 20, 2026                       SSHD(8)

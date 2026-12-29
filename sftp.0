@@ -49,7 +49,8 @@ DESCRIPTION
      -B buffer_size
              Specify the size of the buffer that sftp uses when transferring
              files.  Larger buffers require fewer round trips at the cost of
-             higher memory consumption.  The default is 32768 bytes.
+             higher memory consumption.  The default is 32768 bytes.  The
+             maximum supported value is 255K.
 
      -b batchfile
              Batch mode reads a series of commands from an input batchfile
@@ -230,6 +231,7 @@ DESCRIPTION
              Specify how many requests may be outstanding at any one time.
              Increasing this may slightly improve file transfer speed but will
              increase memory usage.  The default is 64 outstanding requests.
+             The maximum supported value is 256K.
 
      -r      Recursively copy entire directories when uploading and
              downloading.  Note that sftp does not follow symbolic links
@@ -478,4 +480,4 @@ SEE ALSO
      T. Ylonen and S. Lehtinen, SSH File Transfer Protocol, draft-ietf-secsh-
      filexfer-00.txt, January 2001, work in progress material.
 
-OpenBSD 8.0                    September 7, 2026                       SFTP(1)
+OpenBSD 8.0                    December 14, 2026                       SFTP(1)

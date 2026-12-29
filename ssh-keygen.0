@@ -5,9 +5,7 @@ NAME
 
 SYNOPSIS
      ssh-keygen [-q] [-a rounds] [-b bits] [-C comment] [-f output_keyfile]
-                [-m format] [-N new_passphrase] [-O option]
-                [-t ecdsa |
-                ecdsa-sk | ed25519 | ed25519-sk | mldsa44-ed25519 | rsa]
+                [-m format] [-N new_passphrase] [-O option] [-t key_type]
                 [-w provider] [-Z cipher]
      ssh-keygen -p [-a rounds] [-f keyfile] [-m format] [-N new_passphrase]
                 [-P old_passphrase] [-Z cipher]
@@ -37,17 +35,20 @@ SYNOPSIS
                 -f allowed_signers_file
      ssh-keygen -Y match-principals -I signer_identity -f allowed_signers_file
      ssh-keygen -Y check-novalidate [-O option] -n namespace -s signature_file
-     ssh-keygen -Y sign [-O option] -f key_file -n namespace file ...
+     ssh-keygen -Y sign [-U] [-O option] -f key_file -n namespace file ...
      ssh-keygen -Y verify [-O option] -f allowed_signers_file
                 -I signer_identity -n namespace -s signature_file
                 [-r revocation_file]
+     ssh-keygen -Y rawsign [-U] [-m format] [-t key_type] -f key_file file ...
+     ssh-keygen -Y rawverify [-O option] [-t key_type] -f key_file
+                -s signature_file [file]
 
 DESCRIPTION
      ssh-keygen generates, manages and converts authentication keys for
      ssh(1).  ssh-keygen can create keys for use by SSH protocol version 2.
 
      The type of key to be generated is specified with the -t option.  If
-     invoked without any arguments, ssh-keygen will generate an Ed25519 key.
+     invoked without any arguments, ssh-keygen will generate an ECDSA key.
 
      ssh-keygen is also used to generate groups for use in Diffie-Hellman
      group exchange (DH-GEX).  See the MODULI GENERATION section for details.
@@ -58,9 +59,10 @@ DESCRIPTION
 
      Normally each user wishing to use SSH with public key authentication runs
      this once to create the authentication key in ~/.ssh/id_ecdsa,
-     ~/.ssh/id_ecdsa_sk, ~/.ssh/id_ed25519, ~/.ssh/id_ed25519_sk,
-     ~/.ssh/id_mldsa44_ed25519 or ~/.ssh/id_rsa.  Additionally, the system
-     administrator may use this to generate host keys, as seen in /etc/rc.
+     ~/.ssh/id_ecdsa384_sk, ~/.ssh/id_ecdsa_sk, ~/.ssh/id_ed25519,
+     ~/.ssh/id_ed25519_sk, ~/.ssh/id_mldsa44_ed25519, ~/.ssh/id_mldsa87_p384
+     or ~/.ssh/id_rsa.  Additionally, the system administrator may use this to
+     generate host keys, as seen in /etc/rc.
 
      Normally this program generates the key and asks for a file in which to
      store the private key.  The public key is stored in a file with the same
@@ -98,12 +100,12 @@ DESCRIPTION
      The options are as follows:
 
      -A      Generate host keys of all default key types (rsa, ecdsa,
-             mldsa44-ed25519 and ed25519) if they do not already exist.  The
-             host keys are generated with the default key file path, an empty
-             passphrase, default bits for the key type, and default comment.
-             If -f has also been specified, its argument is used as a prefix
-             to the default path for the resulting host key files.  This is
-             used by /etc/rc to generate new host keys.
+             mldsa44-ed25519, mldsa87-p384 and ed25519) if they do not already
+             exist.  The host keys are generated with the default key file
+             path, an empty passphrase, default bits for the key type, and
+             default comment.  If -f has also been specified, its argument is
+             used as a prefix to the default path for the resulting host key
+             files.  This is used by /etc/rc to generate new host keys.
 
      -a rounds
              When saving a private key, this option specifies the number of
@@ -122,8 +124,8 @@ DESCRIPTION
              the -b flag determines the key length by selecting from one of
              three elliptic curve sizes: 256, 384 or 521 bits.  Attempting to
              use bit lengths other than these three values for ECDSA keys will
-             fail.  ECDSA-SK, Ed25519 and Ed25519-SK keys have a fixed length
-             and the -b flag will be ignored.
+             fail.  Other type of keys have a fixed length and the -b flag
+             will be ignored.
 
      -C comment
              Provides a new comment.
@@ -340,10 +342,10 @@ DESCRIPTION
              file used to revoke certificates directly by key ID or serial
              number.  See the KEY REVOCATION LISTS section for details.
 
-     -t ecdsa | ecdsa-sk | ed25519 | ed25519-sk | mldsa44-ed25519 | rsa
+     -t key_type
              Specifies the type of key to create.  The possible values are
-             M-bM-^@M-^\ecdsaM-bM-^@M-^], M-bM-^@M-^\ecdsa-skM-bM-^@M-^], M-bM-^@M-^\ed25519 (the default),M-bM-^@M-^] M-bM-^@M-^\ed25519-skM-bM-^@M-^],
-             M-bM-^@M-^\mldsa44-ed25519M-bM-^@M-^] or M-bM-^@M-^\rsaM-bM-^@M-^].
+             M-bM-^@M-^\ecdsaM-bM-^@M-^] (the default), M-bM-^@M-^\ecdsa-skM-bM-^@M-^], M-bM-^@M-^\ecdsa384-skM-bM-^@M-^], M-bM-^@M-^\ed25519M-bM-^@M-^],
+             M-bM-^@M-^\ed25519-skM-bM-^@M-^], M-bM-^@M-^\mldsa44-ed25519M-bM-^@M-^], M-bM-^@M-^\mldsa87-p384M-bM-^@M-^], or M-bM-^@M-^\rsaM-bM-^@M-^].
 
              This flag may also be used to specify the desired signature type
              when signing certificates using an RSA CA key.  The available RSA
@@ -481,6 +483,37 @@ DESCRIPTION
              a KRL or a one-per-line list of public keys.  Successful
              verification by an authorized signer is signalled by ssh-keygen
              returning a zero exit status.
+
+     -Y rawsign
+             Cryptographically sign raw data using an SSH key without wrapping
+             the signature or message in the SSHSIG format.  The signature is
+             emitted in the raw SSH wire format.  When signing, ssh-keygen
+             accepts zero or more files to sign on the command-line - if no
+             files (or M-bM-^@M-^\-M-bM-^@M-^]) are specified then ssh-keygen will sign data
+             presented on standard input.  Signatures are written to the path
+             of the input file with M-bM-^@M-^\.sigM-bM-^@M-^] appended, or to standard output if
+             the message was read from standard input.  If -m hexdump is
+             specified, the signature is formatted as a hexdump instead of raw
+             bytes.  The key specified via -f may be an OpenSSH key file (or a
+             public key whose private half is held in ssh-agent(1)), or a raw
+             serialized SSH private key blob.
+
+             Note that -Y rawsign is a low-level operation intended for use by
+             developers only; general signing and verification should use -Y
+             sign and -Y verify instead.
+
+     -Y rawverify
+             Verify a raw SSH wire-format signature generated using ssh-keygen
+             -Y rawsign against the key specified via -f (either an OpenSSH
+             public key file or a raw serialized SSH public key blob) and the
+             signature file specified via -s.  The message to verify is read
+             from standard input unless a file path is supplied on the
+             command-line.  Successful verification is signalled by ssh-keygen
+             returning a zero exit status.
+
+             Note that -Y rawverify is a low-level operation intended for use
+             by developers only; general signing and verification should use
+             -Y sign and -Y verify instead.
 
      -y      This option will read a private OpenSSH format file and print an
              OpenSSH public key to stdout.
@@ -673,7 +706,7 @@ CERTIFICATES
              Do not require signatures made using this key include
              demonstration of user presence (e.g. by having the user touch the
              authenticator).  This option only makes sense for the FIDO
-             authenticator algorithms ecdsa-sk and ed25519-sk.
+             authenticator algorithms ecdsa-sk, ecdsa384-sk and ed25519-sk.
 
      source-address=address_list
              Restrict the source addresses from which the certificate is
@@ -683,8 +716,8 @@ CERTIFICATES
      verify-required
              Require signatures made using this key indicate that the user was
              first verified, e.g. by PIN or on-token biometrics.  This option
-             only makes sense for the FIDO authenticator algorithms ecdsa-sk
-             and ed25519-sk.
+             only makes sense for the FIDO authenticator algorithms ecdsa-sk,
+             ecdsa384-sk and ed25519-sk.
 
      At present, no standard options are valid for host keys.
 
@@ -708,12 +741,12 @@ FIDO AUTHENTICATOR
      device private key that is unique to each FIDO authenticator and that
      cannot be exported from the authenticator hardware.  These are combined
      by the hardware at authentication time to derive the real key that is
-     used to sign authentication challenges.  Supported key types are ecdsa-sk
-     and ed25519-sk.
+     used to sign authentication challenges.  Supported key types are
+     ecdsa-sk, ecdsa384-sk and ed25519-sk.
 
      The options that are valid for FIDO keys are:
 
-     application
+     application=origin
              Override the default FIDO application/origin string of M-bM-^@M-^\ssh:M-bM-^@M-^].
              This may be useful when generating host or domain-specific
              resident keys.  The specified application string must begin with
@@ -725,7 +758,8 @@ FIDO AUTHENTICATOR
              may be used as part of an out-of-band protocol for key enrollment
              (a random challenge is used by default).
 
-     device  Explicitly specify a fido(4) device to use, rather than letting
+     device=path
+             Explicitly specify a fido(4) device to use, rather than letting
              the authenticator middleware select one.
 
      no-touch-required
@@ -745,7 +779,8 @@ FIDO AUTHENTICATOR
              likelihood of an attacker being able to use a stolen
              authenticator device.
 
-     user    A username to be associated with a resident key, overriding the
+     user=username
+             A username to be associated with a resident key, overriding the
              empty default username.  Specifying a username may be useful when
              generating multiple resident keys for the same application name.
 
@@ -754,7 +789,9 @@ FIDO AUTHENTICATOR
              for each signature.  Not all FIDO authenticators support this
              option.  Currently PIN authentication is the only supported
              verification method, but other methods may be supported in the
-             future.
+             future.  User verification may be enforced on the verifying side
+             via the verify-required option in sshd(8) authorized_keys or the
+             ssh-keygen allowed signers file.
 
      write-attestation=path
              May be used at key generation time to record the attestation data
@@ -780,7 +817,9 @@ KEY REVOCATION LISTS
      certificates by serial number or key ID without having the complete
      original certificate on hand.  A KRL specification consists of lines
      containing one of the following directives followed by a colon and some
-     directive-specific information.
+     directive-specific information.  Empty lines and leading or trailing
+     whitespace are ignored.  A M-bM-^@M-^X#M-bM-^@M-^Y at the start of a line or following
+     whitespace begins a comment that extends to the end of the line.
 
      serial: serial_number[-serial_number]
              Revokes a certificate with the specified serial number.  Serial
@@ -819,10 +858,11 @@ KEY REVOCATION LISTS
 
      It is also possible, given a KRL, to test whether it revokes a particular
      key (or keys).  The -Q flag will query an existing KRL, testing each key
-     specified on the command line.  If any key listed on the command line has
-     been revoked (or an error encountered) then ssh-keygen will exit with a
-     non-zero exit status.  A zero exit status will only be returned if no key
-     was revoked.
+     specified on the command line.  Files specified on the command line may
+     contain multiple public keys, listed one per line, all of which will be
+     tested.  If any key listed on the command line has been revoked (or an
+     error encountered) then ssh-keygen will exit with a non-zero exit status.
+     A zero exit status will only be returned if no key was revoked.
 
 ALLOWED SIGNERS
      When verifying signatures, ssh-keygen uses a simple list of identities
@@ -847,7 +887,10 @@ ALLOWED SIGNERS
      cert-authority
              Indicates that this key is accepted as a certificate authority
              (CA) and that certificates signed by this CA may be accepted for
-             verification.
+             verification.  Certificates must be signed using one of the
+             default CASignatureAlgorithms listed in ssh_config(5); in
+             particular, certificates signed using the legacy RSA-SHA1
+             M-bM-^@M-^\ssh-rsaM-bM-^@M-^] algorithm are not accepted.
 
      namespaces=namespace-list
              Specifies a pattern-list of namespaces that are accepted for this
@@ -868,9 +911,27 @@ ALLOWED SIGNERS
              Indicates that the key is valid for use at or before the
              specified timestamp.
 
+     touch-required
+     no-touch-required
+             Add or remove the requirement that signatures made using this key
+             include demonstration of user presence (e.g. by having the user
+             touch the authenticator).  By default, user presence is not
+             required.  This option only makes sense for the FIDO
+             authenticator algorithms ecdsa-sk, ecdsa384-sk and ed25519-sk.
+
+     verify-required
+     no-verify-required
+             Add or remove the requirement that signatures made using this key
+             attest that they verified the user, e.g. via a PIN.  By default,
+             user verification is not required.  This option only makes sense
+             for the FIDO authenticator algorithms ecdsa-sk, ecdsa384-sk and
+             ed25519-sk.
+
      When verifying signatures made by certificates, the expected principal
      name must match both the principals pattern in the allowed signers file
-     and the principals embedded in the certificate itself.
+     and the principals embedded in the certificate itself.  Certificates that
+     contain critical options other than verify-required are refused, as are
+     signatures that do not satisfy that option.
 
      An example allowed signers file:
 
@@ -880,6 +941,10 @@ ALLOWED SIGNERS
         *@example.com cert-authority ssh-ed25519 AAAB4...
         # A key that is accepted only for file signing.
         user2@example.com namespaces="file" ssh-ed25519 AAA41...
+        # A FIDO key that must require touch when signing.
+        user3@example.com touch-required sk-ssh-ed25519@openssh.com AAAAG...
+        # A FIDO key that must attest user verification (e.g. PIN or biometric).
+        user4@example.com verify-required sk-ssh-ed25519@openssh.com AAAAH...
 
 ENVIRONMENT
      SSH_SK_PROVIDER
@@ -889,33 +954,35 @@ ENVIRONMENT
 
 FILES
      ~/.ssh/id_ecdsa
+     ~/.ssh/id_ecdsa384_sk
      ~/.ssh/id_ecdsa_sk
      ~/.ssh/id_ed25519
      ~/.ssh/id_ed25519_sk
      ~/.ssh/id_mldsa44_ed25519
+     ~/.ssh/id_mldsa87_p384
      ~/.ssh/id_rsa
-             Contains the ECDSA, authenticator-hosted ECDSA, Ed25519,
-             authenticator-hosted Ed25519 or RSA authentication identity of
-             the user.  This file should not be readable by anyone but the
-             user.  It is possible to specify a passphrase when generating the
-             key; that passphrase will be used to encrypt the private part of
-             this file using 128-bit AES.  This file is not automatically
-             accessed by ssh-keygen but it is offered as the default file for
-             the private key.  ssh(1) will read this file when a login attempt
+             These files contain the authentication identities of the user.
+             They should not be readable by anyone but the user.  It is
+             possible to specify a passphrase when generating a key; that
+             passphrase will be used to encrypt the private part of the file
+             using 128-bit AES.  These files are not automatically accessed by
+             ssh-keygen but they are offered as the default file for the
+             private key.  ssh(1) will read these files when a login attempt
              is made.
 
      ~/.ssh/id_ecdsa.pub
+     ~/.ssh/id_ecdsa384_sk.pub
      ~/.ssh/id_ecdsa_sk.pub
      ~/.ssh/id_ed25519.pub
      ~/.ssh/id_ed25519_sk.pub
      ~/.ssh/id_mldsa44_ed25519.pub
+     ~/.ssh/id_mldsa87_p384.pub
      ~/.ssh/id_rsa.pub
-             Contains the ECDSA, authenticator-hosted ECDSA, Ed25519,
-             authenticator-hosted Ed25519 or RSA public key for
-             authentication.  The contents of this file should be added to
-             ~/.ssh/authorized_keys on all machines where the user wishes to
-             log in using public key authentication.  There is no need to keep
-             the contents of this file secret.
+             These files contain public keys for authentication.  The contents
+             of a file should be added to ~/.ssh/authorized_keys on all
+             machines where the user wishes to log in using public key
+             authentication.  There is no need to keep the contents of these
+             files secret.
 
      /etc/moduli
              Contains Diffie-Hellman groups used for DH-GEX.  The file format
@@ -929,8 +996,8 @@ SEE ALSO
 AUTHORS
      OpenSSH is a derivative of the original and free ssh 1.2.12 release by
      Tatu Ylonen.  Aaron Campbell, Bob Beck, Markus Friedl, Niels Provos, Theo
-     de Raadt and Dug Song removed many bugs, re-added newer features and
+     de Raadt, and Dug Song removed many bugs, re-added newer features and
      created OpenSSH.  Markus Friedl contributed the support for SSH protocol
      versions 1.5 and 2.0.
 
-OpenBSD 8.0                     October 1, 2026                  SSH-KEYGEN(1)
+OpenBSD 8.0                    December 22, 2026                 SSH-KEYGEN(1)

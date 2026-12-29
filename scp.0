@@ -249,6 +249,12 @@ DESCRIPTION
 EXIT STATUS
      The scp utility exitsM-BM- 0 on success, andM-BM- >0 if an error occurs.
 
+ENVIRONMENT
+     SSH_SCP_LEGACY_DISABLE
+             Disables the use of the original SCP/RCP protocol.  If this
+             environment variable is set then scp will print an error message
+             and exit if the original protocol is requested.
+
 SEE ALSO
      sftp(1), ssh(1), ssh-add(1), ssh-agent(1), ssh-keygen(1), ssh_config(5),
      sftp-server(8), sshd(8)
@@ -270,4 +276,4 @@ CAVEATS
      requires careful quoting of any characters that have special meaning to
      the remote shell, such as quote characters.
 
-OpenBSD 8.0                    September 3, 2026                        SCP(1)
+OpenBSD 8.0                    December 13, 2026                        SCP(1)

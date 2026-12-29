@@ -68,8 +68,9 @@ DESCRIPTION
 
              The canonical keyword matches only when the configuration file is
              being re-parsed after hostname canonicalization (see the
-             CanonicalizeHostname option).  This may be useful to specify
-             conditions that work with canonical host names only.
+             CanonicalizeHostname option) or if a second configuration pass is
+             forced by the presence of a final directive.  This may be useful
+             to specify conditions that work with canonical host names only.
 
              The final keyword requests that the configuration be re-parsed
              (regardless of whether CanonicalizeHostname is enabled), and
@@ -80,7 +81,10 @@ DESCRIPTION
              shell.  If the command returns a zero exit status then the
              condition is considered true.  Commands containing whitespace
              characters must be quoted.  Arguments to exec accept the tokens
-             described in the TOKENS section.
+             described in the TOKENS section.  Commands are executed using
+             SHELL from the user's environment.  Because of this, exec should
+             not be used in the global /etc/ssh/ssh_config to control
+             security-sensitive configuration such as EnableSSHKeysign.
 
              The localnetwork keyword matches the addresses of active local
              network interfaces against the supplied list of networks in CIDR
@@ -145,9 +149,11 @@ DESCRIPTION
              the agent.  Alternately, this option may be specified as a time
              interval using the format described in the TIME FORMATS section
              of sshd_config(5) to specify the key's lifetime in ssh-agent(1),
-             after which it will automatically be removed.  The argument must
-             be no (the default), yes, confirm (optionally followed by a time
-             interval), ask or a time interval.
+             after which it will automatically be removed.  Keys that are
+             already held by the agent are never replaced, so that any
+             constraints they were added with remain in force.  The argument
+             must be no (the default), yes, confirm (optionally followed by a
+             time interval), ask or a time interval.
 
      AddressFamily
              Specifies which address family to use when connecting.  Valid
@@ -227,9 +233,12 @@ DESCRIPTION
                    ssh-ed25519,ecdsa-sha2-nistp256,
                    ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
                    sk-ssh-ed25519@openssh.com,
+                   sk-ecdsa-sha2-nistp384@openssh.com,
                    sk-ecdsa-sha2-nistp256@openssh.com,
+                   webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
+                   webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
                    rsa-sha2-512,rsa-sha2-256,
-                   ssh-mldsa44-ed25519
+                   ssh-mldsa44-ed25519,ssh-mldsa87-p384
 
              If the specified list begins with a M-bM-^@M-^X+M-bM-^@M-^Y character, then the
              specified algorithms will be appended to the default set instead
@@ -265,10 +274,11 @@ DESCRIPTION
              below, optionally containing wildcard characters.
 
              The timeout value M-bM-^@M-^\intervalM-bM-^@M-^] is specified in seconds or may use
-             any of the units documented in the TIME FORMATS section.  For
-             example, M-bM-^@M-^\session=5mM-bM-^@M-^] would cause interactive sessions to
-             terminate after five minutes of inactivity.  Specifying a zero
-             value disables the inactivity timeout.
+             any of the units documented in the TIME FORMATS section of
+             sshd_config(5).  For example, M-bM-^@M-^\session=5mM-bM-^@M-^] would cause
+             interactive sessions to terminate after five minutes of
+             inactivity.  Specifying a zero value disables the inactivity
+             timeout.
 
              The special timeout M-bM-^@M-^\globalM-bM-^@M-^] applies to all active channels,
              taken together.  Traffic on any active channel will reset the
@@ -604,23 +614,32 @@ DESCRIPTION
              placed at the head of the default set.  The default for this
              option is:
 
-                ssh-ed25519-cert-v01@openssh.com,
-                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa87-p384-cert,
                 ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 ecdsa-sha2-nistp521-cert-v01@openssh.com,
+                ssh-ed25519-cert-v01@openssh.com,
+                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 sk-ssh-ed25519-cert-v01@openssh.com,
                 sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 rsa-sha2-512-cert-v01@openssh.com,
                 rsa-sha2-256-cert-v01@openssh.com,
-                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa44-ed25519,
+                ssh-mldsa87-p384,
+                ecdsa-sha2-nistp384,
+                ecdsa-sha2-nistp521,
                 ssh-ed25519,
-                ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
+                ecdsa-sha2-nistp256,
+                sk-ecdsa-sha2-nistp384@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
                 sk-ssh-ed25519@openssh.com,
                 sk-ecdsa-sha2-nistp256@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
-                rsa-sha2-512,rsa-sha2-256,
-                ssh-mldsa44-ed25519
+                rsa-sha2-512,
+                rsa-sha2-256
 
              The -Q option of ssh(1) may be used to list supported signature
              algorithms.  This was formerly named HostbasedKeyTypes.
@@ -629,6 +648,11 @@ DESCRIPTION
              Specifies whether to try rhosts based authentication with public
              key authentication.  The argument must be yes or no (the
              default).
+
+             When using host-based authentication, configure the client
+             system's resolver to prefer /etc/hosts to DNS for reverse
+             lookups.  List the client's hostname in /etc/hosts for each local
+             interface address that SSH may use as a source address.
 
      HostKeyAlgorithms
              Specifies the host key signature algorithms that the client wants
@@ -642,23 +666,32 @@ DESCRIPTION
              character, then the specified signature algorithms will be placed
              at the head of the default set.  The default for this option is:
 
-                ssh-ed25519-cert-v01@openssh.com,
-                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa87-p384-cert,
                 ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 ecdsa-sha2-nistp521-cert-v01@openssh.com,
+                ssh-ed25519-cert-v01@openssh.com,
+                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 sk-ssh-ed25519-cert-v01@openssh.com,
                 sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 rsa-sha2-512-cert-v01@openssh.com,
                 rsa-sha2-256-cert-v01@openssh.com,
-                ssh-mldsa44-ed25519-cert,
+                ssh-mldsa44-ed25519,
+                ssh-mldsa87-p384,
+                ecdsa-sha2-nistp384,
+                ecdsa-sha2-nistp521,
                 ssh-ed25519,
-                ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
-                sk-ecdsa-sha2-nistp256@openssh.com,
-                webauthn-sk-ecdsa-sha2-nistp256@openssh.com
+                ecdsa-sha2-nistp256,
+                sk-ecdsa-sha2-nistp384@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
                 sk-ssh-ed25519@openssh.com,
-                rsa-sha2-512,rsa-sha2-256,
-                ssh-mldsa44-ed25519
+                sk-ecdsa-sha2-nistp256@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
+                rsa-sha2-512,
+                rsa-sha2-256
 
              If hostkeys are known for the destination host then this default
              is modified to prefer their algorithms.
@@ -710,19 +743,19 @@ DESCRIPTION
              VARIABLES section.
 
      IdentityFile
-             Specifies a file from which the user's ECDSA, authenticator-
-             hosted ECDSA, Ed25519, authenticator-hosted Ed25519 or RSA
-             authentication identity is read.  You can also specify a public
-             key file to use the corresponding private key that is loaded in
-             ssh-agent(1) when the private key file is not present locally.
-             The default is ~/.ssh/id_rsa, ~/.ssh/id_ecdsa,
-             ~/.ssh/id_ecdsa_sk, ~/.ssh/id_ed25519, ~/.ssh/id_ed25519_sk and
-             ~/.ssh/id_mldsa44_ed25519.  Additionally, any identities
-             represented by the authentication agent will be used for
-             authentication unless IdentitiesOnly is set.  If no certificates
-             have been explicitly specified by CertificateFile, ssh(1) will
-             try to load certificate information from the filename obtained by
-             appending -cert.pub to the path of a specified IdentityFile.
+             Specifies a file from which the user's authentication identity is
+             read.  You can also specify a public key file to use the
+             corresponding private key that is loaded in ssh-agent(1) when the
+             private key file is not present locally.  The default is
+             ~/.ssh/id_mldsa44_ed25519, ~/.ssh/id_mldsa87_p384,
+             ~/.ssh/id_ecdsa384_sk, ~/.ssh/id_ecdsa_sk, ~/.ssh/id_ecdsa,
+             ~/.ssh/id_ed25519_sk, ~/.ssh/id_ed25519 and ~/.ssh/id_rsa.
+             Additionally, any identities represented by the authentication
+             agent will be used for authentication unless IdentitiesOnly is
+             set.  If no certificates have been explicitly specified by
+             CertificateFile, ssh(1) will try to load certificate information
+             from the filename obtained by appending -cert.pub to the path of
+             a specified IdentityFile.
 
              Arguments to IdentityFile may use the tilde syntax to refer to a
              user's home directory or the tokens described in the TOKENS
@@ -793,8 +826,9 @@ DESCRIPTION
 
                    mlkem768x25519-sha256,
                    sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,
+                   ecdh-sha2-nistp384,ecdh-sha2-nistp521,
                    curve25519-sha256,curve25519-sha256@libssh.org,
-                   ecdh-sha2-nistp256,ecdh-sha2-nistp384,ecdh-sha2-nistp521,
+                   ecdh-sha2-nistp256,
                    diffie-hellman-group-exchange-sha256,
                    diffie-hellman-group16-sha512,
                    diffie-hellman-group18-sha512,
@@ -815,9 +849,12 @@ DESCRIPTION
              connection: once when preparing the preference list of host key
              algorithms to use, again to obtain the host key for the requested
              host name and, if CheckHostIP is enabled, one more time to obtain
-             the host key matching the server's address.  If the command exits
-             abnormally or returns a non-zero exit status then the connection
-             is terminated.
+             the host key matching the server's address.  When connecting to a
+             port other than the default, it is additionally invoked for the
+             host name (and address, if CheckHostIP is enabled) without the
+             port, to find keys marked as revoked.  If the command cannot be
+             executed, exits abnormally or returns a non-zero exit status then
+             the connection is terminated.
 
      LocalCommand
              Specifies a command to execute on the local machine after
@@ -926,7 +963,10 @@ DESCRIPTION
              of the form interval:milliseconds (e.g. interval:80 for 80
              milliseconds).  The default is to obscure keystrokes using a 20ms
              packet interval.  Note that smaller intervals will result in
-             higher fake keystroke packet rates.
+             higher fake keystroke packet rates.  To prevent degradation of
+             latency-sensitive services sharing the SSH connection, this
+             feature is automatically disabled when any non-interactive
+             session is active (e.g. sftp, X11 or port forwarding).
 
      PasswordAuthentication
              Specifies whether to use password authentication.  The argument
@@ -1031,23 +1071,27 @@ DESCRIPTION
              be placed at the head of the default set.  The default for this
              option is:
 
-                ssh-ed25519-cert-v01@openssh.com,
-                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                ssh-mldsa44-ed25519-cert,ssh-mldsa87-p384-cert,
                 ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 ecdsa-sha2-nistp521-cert-v01@openssh.com,
+                ssh-ed25519-cert-v01@openssh.com,
+                ecdsa-sha2-nistp256-cert-v01@openssh.com,
+                sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384-cert-v01@openssh.com,
                 sk-ssh-ed25519-cert-v01@openssh.com,
                 sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256-cert-v01@openssh.com,
                 rsa-sha2-512-cert-v01@openssh.com,
                 rsa-sha2-256-cert-v01@openssh.com,
-                ssh-mldsa44-ed25519-cert,
-                ssh-ed25519,
-                ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
+                ssh-mldsa44-ed25519,ssh-mldsa87-p384,
+                ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,
+                ssh-ed25519,ecdsa-sha2-nistp256,
+                sk-ecdsa-sha2-nistp384@openssh.com,
+                webauthn-sk-ecdsa-sha2-nistp384@openssh.com,
                 sk-ssh-ed25519@openssh.com,
                 sk-ecdsa-sha2-nistp256@openssh.com,
                 webauthn-sk-ecdsa-sha2-nistp256@openssh.com,
-                rsa-sha2-512,rsa-sha2-256,
-                ssh-mldsa44-ed25519
+                rsa-sha2-512,rsa-sha2-256
 
              The list of available signature algorithms may also be obtained
              using "ssh -Q PubkeyAcceptedAlgorithms".
@@ -1326,7 +1370,8 @@ DESCRIPTION
              authenticate the host was already trusted or explicitly accepted
              by the user, the host was authenticated via UserKnownHostsFile
              (i.e. not GlobalKnownHostsFile) and the host was authenticated
-             using a plain key and not a certificate.
+             using a plain key and not a certificate.  A UserKnownHostsFile
+             that is a symbolic link will not be updated.
 
              UpdateHostKeys is enabled by default if the user has not
              overridden the default UserKnownHostsFile setting and has not
@@ -1368,6 +1413,11 @@ DESCRIPTION
              match will be displayed, but the user will still need to confirm
              new host keys according to the StrictHostKeyChecking option.  The
              default is no.
+
+             SSHFP records are looked up for the name of the host being
+             connected to.  No lookup is made if HostKeyAlias is set, as the
+             host is then identified by the alias and not by the name that the
+             records are published for.
 
              See also VERIFYING HOST KEYS in ssh(1).
 
@@ -1439,7 +1489,7 @@ TOKENS
      The supported tokens in ssh_config are:
 
            %%    A literal M-bM-^@M-^X%M-bM-^@M-^Y.
-           %C    Hash of %l%h%p%r%j.
+           %C    Hash of a delimited concatenation of %l, %h, %p, %r and %j.
            %d    Local user's home directory.
            %f    The fingerprint of the server's host key.
            %H    The known_hosts hostname or address that is being searched
@@ -1521,4 +1571,4 @@ AUTHORS
      created OpenSSH.  Markus Friedl contributed the support for SSH protocol
      versions 1.5 and 2.0.
 
-OpenBSD 8.0                   September 20, 2026                 SSH_CONFIG(5)
+OpenBSD 8.0                    December 23, 2026                 SSH_CONFIG(5)

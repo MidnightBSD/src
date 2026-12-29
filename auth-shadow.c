@@ -44,8 +44,9 @@
 extern struct sshbuf *loginmsg;
 
 /*
- * For the account and password expiration functions, we assume the expiry
- * occurs the day after the day specified.
+ * For the password expiration function, we assume the expiry occurs the
+ * day after the day specified.  An account is expired from the day given
+ * by sp_expire onward, matching chage(1), login(1) and pam_unix(8).
  */
 
 /*
@@ -66,7 +67,7 @@ auth_shadow_acctexpired(struct spwd *spw)
 
 	if (spw->sp_expire == -1) {
 		debug3("account expiration disabled");
-	} else if (daysleft < 0) {
+	} else if (daysleft <= 0) {
 		logit("Account %.100s has expired", spw->sp_namp);
 		return 1;
 	} else if (daysleft <= spw->sp_warn) {
@@ -76,6 +77,27 @@ auth_shadow_acctexpired(struct spwd *spw)
 		    daysleft == 1 ? "" : "s")) != 0)
 			fatal_fr(r, "buffer error");
 	}
+
+#ifdef SSH_INACT_STYLE_DAYS_AFTER_EXPIRY
+	/*
+	 * On Linux (at least), sp_inact is the number of days after the
+	 * password has expired until the account is disabled (shadow(5)).
+	 */
+	do {
+		long long pwage = (long long)today - spw->sp_lstchg;
+
+		debug3_f("sp_lstchg %lld sp_max %lld sp_inact %lld pwage %lld",
+		    (long long)spw->sp_lstchg, (long long)spw->sp_max,
+		    (long long)spw->sp_inact, pwage);
+		if (spw->sp_lstchg > 0 && spw->sp_max >= 0 &&
+		    spw->sp_inact >= 0 && pwage > spw->sp_max &&
+		    pwage - spw->sp_max > spw->sp_inact) {
+			logit("Account %.100s has expired (password inactive)",
+			    spw->sp_namp);
+			return 1;
+		}
+	} while (0);
+#endif
 
 	return 0;
 }
