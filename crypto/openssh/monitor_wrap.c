@@ -1,4 +1,4 @@
-/* $OpenBSD: monitor_wrap.c,v 1.151 2026/09/16 06:23:16 djm Exp $ */
+/* $OpenBSD: monitor_wrap.c,v 1.156 2026/12/17 03:28:46 djm Exp $ */
 /*
  * Copyright 2002 Niels Provos <provos@citi.umich.edu>
  * Copyright 2002 Markus Friedl <markus@openbsd.org>
@@ -123,12 +123,22 @@ mm_reap(void)
 
 	if (!mm_is_monitor())
 		return;
+	/*
+	 * Once the child has been reaped its PID may be reused by an
+	 * unrelated process, so stop forwarding signals to it and record
+	 * that it is gone for cleanup_exit(). m_pid must remain set as
+	 * mm_is_monitor() depends on it.
+	 */
+	ssh_signal(SIGHUP, SIG_IGN);
+	ssh_signal(SIGTERM, SIG_IGN);
+	ssh_signal(SIGINT, SIG_IGN);
 	while (waitpid(pmonitor->m_pid, &status, 0) == -1) {
 		if (errno == EINTR)
 			continue;
 		pmonitor->m_pid = -1;
 		fatal_f("waitpid: %s", strerror(errno));
 	}
+	pmonitor->m_child_reaped = 1;
 	if (WIFEXITED(status)) {
 		if (WEXITSTATUS(status) != 0) {
 			debug_f("child exited with status %d",
@@ -272,7 +282,8 @@ mm_sshkey_setcompat(struct ssh *ssh)
 int
 mm_sshkey_sign(struct ssh *ssh, struct sshkey *key, u_char **sigp, size_t *lenp,
     const u_char *data, size_t datalen, const char *hostkey_alg,
-    const char *sk_provider, const char *sk_pin, u_int compat)
+    const char *sk_provider, const char *sk_pin, u_int compat,
+    const struct sshbuf *hash_input)
 {
 	struct sshbuf *m;
 	int r;
@@ -283,7 +294,9 @@ mm_sshkey_sign(struct ssh *ssh, struct sshkey *key, u_char **sigp, size_t *lenp,
 	if ((r = sshkey_puts(key, m)) != 0 ||
 	    (r = sshbuf_put_string(m, data, datalen)) != 0 ||
 	    (r = sshbuf_put_cstring(m, hostkey_alg)) != 0 ||
-	    (r = sshbuf_put_u32(m, compat)) != 0)
+	    (r = sshbuf_put_u32(m, compat)) != 0 ||
+	    (r = sshbuf_put_u32(m, ssh->kex->hash_alg)) != 0 ||
+	    (r = sshbuf_put_stringb(m, hash_input)) != 0)
 		fatal_fr(r, "assemble");
 
 	mm_request_send(pmonitor->m_recvfd, MONITOR_REQ_SIGN, m);
@@ -683,26 +696,27 @@ mm_session_pty_cleanup2(Session *s)
 		error("close(s->ptymaster/%d): %s",
 		    s->ptymaster, strerror(errno));
 
+	/*
+	 * If no command was started on this pty then do_exec_pty() never
+	 * took over the descriptors received in mm_pty_allocate(), so close
+	 * them here. Otherwise the channel owns the master and the slave was
+	 * closed after the fork.
+	 */
+	if (s->pid == 0) {
+		if (close(s->ptyfd) == -1)
+			error("close(s->ptyfd/%d): %s",
+			    s->ptyfd, strerror(errno));
+		if (close(s->ttyfd) == -1)
+			error("close(s->ttyfd/%d): %s",
+			    s->ttyfd, strerror(errno));
+	}
+
 	/* unlink pty from session */
+	s->ptyfd = s->ptymaster = -1;
 	s->ttyfd = -1;
 }
 
 #ifdef USE_PAM
-void
-mm_start_pam(struct ssh *ssh)
-{
-	struct sshbuf *m;
-
-	debug3_f("entering");
-	if (!options.use_pam)
-		fatal_f("UsePAM=no, but ended up in %s anyway", __func__);
-	if ((m = sshbuf_new()) == NULL)
-		fatal_f("sshbuf_new failed");
-	mm_request_send(pmonitor->m_recvfd, MONITOR_REQ_PAM_START, m);
-
-	sshbuf_free(m);
-}
-
 u_int
 mm_do_pam_account(void)
 {
@@ -1071,7 +1085,7 @@ mm_ssh_gssapi_accept_ctx(Gssctxt *ctx, gss_buffer_desc *in,
 }
 
 OM_uint32
-mm_ssh_gssapi_checkmic(Gssctxt *ctx, gss_buffer_t gssbuf, gss_buffer_t gssmic)
+mm_ssh_gssapi_checkmic(Gssctxt *ctx, gss_buffer_t gssmic)
 {
 	struct sshbuf *m;
 	OM_uint32 major;
@@ -1079,8 +1093,7 @@ mm_ssh_gssapi_checkmic(Gssctxt *ctx, gss_buffer_t gssbuf, gss_buffer_t gssmic)
 
 	if ((m = sshbuf_new()) == NULL)
 		fatal_f("sshbuf_new failed");
-	if ((r = sshbuf_put_string(m, gssbuf->value, gssbuf->length)) != 0 ||
-	    (r = sshbuf_put_string(m, gssmic->value, gssmic->length)) != 0)
+	if ((r = sshbuf_put_string(m, gssmic->value, gssmic->length)) != 0)
 		fatal_fr(r, "assemble");
 
 	mm_request_send(pmonitor->m_recvfd, MONITOR_REQ_GSSCHECKMIC, m);
@@ -1195,7 +1208,7 @@ server_get_connection_info(struct ssh *ssh, int populate, int use_dns)
 
 	if (ssh == NULL || !populate)
 		return &ci;
-	ci.host = use_dns ? ssh_remote_hostname(ssh) : ssh_remote_ipaddr(ssh);
+	ci.host = auth_get_canonical_hostname(ssh, use_dns);
 	ci.address = ssh_remote_ipaddr(ssh);
 	ci.laddress = ssh_local_ipaddr(ssh);
 	ci.lport = ssh_local_port(ssh);
