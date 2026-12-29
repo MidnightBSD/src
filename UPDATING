@@ -16,6 +16,13 @@ Updating Information for MidnightBSD users.
 	See the upstream release notes for the full list.  Restart
 	sshd(8) after installing world.
 
+	sqlite3 3.55.0.  Schema changes now fail while another statement
+	on the same connection is writing the affected table or is being
+	prepared.  ALTER TABLE RENAME COLUMN reports an error for some
+	columns used in USING or NATURAL JOIN, printf() with the # flag
+	counts the 0x prefix in the field width, and the default maximum
+	mmap size is 64 GiB.  sqlite3(1) gains .if/.else/.endif and .safe.
+
 20261220:
 	Rebuild and install video(4) and uvideo(4) together after the video
 	provider interface change.  On amd64, ftcam(4) supports Broadcom
