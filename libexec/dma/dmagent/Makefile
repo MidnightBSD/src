@@ -33,6 +33,9 @@ MAILER=		mailer.conf
 
 BINMODE=	2555
 
+# OpenSSL's SSL_set_tlsext_host_name() macro casts away const.
+CWARNFLAGS.crypto.c+=	-Wno-cast-qual
+
 .include <bsd.compiler.mk>
 
 .if ${COMPILER_TYPE} == gcc
