@@ -130,6 +130,7 @@ struct tuntap_softc {
 #define	TUN_DYING	0x0200
 #define	TUN_L2		0x0400
 #define	TUN_VMNET	0x0800
+#define	TUN_TRANSIENT	0x1000
 
 #define	TUN_DRIVER_IDENT_MASK	(TUN_L2 | TUN_VMNET)
 #define	TUN_READY		(TUN_OPEN | TUN_INITED)
@@ -189,6 +190,9 @@ static int tapdclone = 1;	/* enable devfs cloning */
 
 static TAILQ_HEAD(,tuntap_softc)	tunhead = TAILQ_HEAD_INITIALIZER(tunhead);
 SYSCTL_INT(_debug, OID_AUTO, if_tun_debug, CTLFLAG_RW, &tundebug, 0, "");
+
+static struct sx tun_cloner_sx;
+SX_SYSINIT(tun_cloner_sx, &tun_cloner_sx, "tun_cloner");
 
 static struct sx tun_ioctl_sx;
 SX_SYSINIT(tun_ioctl_sx, &tun_ioctl_sx, "tun_ioctl");
@@ -544,8 +548,6 @@ tun_clone_create(struct if_clone *ifc, char *name, size_t len, caddr_t params)
 	/* find any existing device, or allocate new unit number */
 	dev = NULL;
 	i = clone_create(&drv->clones, &drv->cdevsw, &unit, &dev, 0);
-	if (i == 0)
-		dev_ref(dev);
 	/* No preexisting struct cdev *, create one */
 	if (i != 0)
 		i = tun_create_device(drv, unit, NULL, &dev, name);
@@ -693,8 +695,11 @@ vnet_tun_uninit(const void *unused __unused)
 	struct tuntap_driver_cloner *drvc;
 
 	while (!SLIST_EMPTY(&V_tuntap_driver_cloners)) {
+		/* Wait for final closes before detaching this cloner. */
+		sx_xlock(&tun_cloner_sx);
 		drvc = SLIST_FIRST(&V_tuntap_driver_cloners);
 		SLIST_REMOVE_HEAD(&V_tuntap_driver_cloners, link);
+		sx_xunlock(&tun_cloner_sx);
 
 		if_clone_detach(drvc->cloner);
 		free(drvc, M_TUN);
@@ -1120,6 +1125,35 @@ tunopen(struct cdev *dev, int flag, int mode, struct thread *td)
 	return (0);
 }
 
+static void
+tun_transient_destroy(struct tuntap_softc *tp, struct ifnet *ifp)
+{
+	struct tuntap_driver_cloner *drvc;
+	int error __diagused;
+
+	sx_slock(&tun_cloner_sx);
+	CURVNET_SET_QUIET(ifp->if_home_vnet);
+	SLIST_FOREACH(drvc, &V_tuntap_driver_cloners, link) {
+		if (drvc->drv == tp->tun_drv)
+			break;
+	}
+	CURVNET_RESTORE();
+
+	/*
+	 * An explicit destroy may already have taken the interface off the
+	 * clone list and be waiting for us.  Keep ifp alive across the race
+	 * and never touch tp after dropping the busy reference.
+	 */
+	if_ref(ifp);
+	tun_unbusy(tp);
+	if (drvc != NULL) {
+		error = if_clone_destroyif(drvc->cloner, ifp);
+		MPASS(error == 0 || error == ENXIO);
+	}
+	if_rele(ifp);
+	sx_sunlock(&tun_cloner_sx);
+}
+
 /*
  * tundtor - tear down the device - mark i/f down & delete
  * routing info
@@ -1202,8 +1236,20 @@ out:
 	tp->tun_pid = 0;
 	tun_vnethdr_set(ifp, 0);
 
-	tun_unbusy_locked(tp);
+	if ((tp->tun_flags & (TUN_TRANSIENT | TUN_DYING)) != TUN_TRANSIENT) {
+		tun_unbusy_locked(tp);
+		TUN_UNLOCK(tp);
+		return;
+	}
+
+	/*
+	 * Block new opens while we still own the open reference.  Look up
+	 * the original cloner even if the interface was renamed or moved.
+	 * Detach removes the cloner before waiting for open devices.
+	 */
+	tp->tun_flags |= TUN_DYING;
 	TUN_UNLOCK(tp);
+	tun_transient_destroy(tp, ifp);
 }
 
 static void
@@ -1615,6 +1661,19 @@ tunioctl(struct cdev *dev, u_long cmd, caddr_t data, int flag,
 	}
 
 	switch (cmd) {
+	case TUNSTRANSIENT:
+		TUN_LOCK(tp);
+		if (*(int *)data != 0)
+			tp->tun_flags |= TUN_TRANSIENT;
+		else
+			tp->tun_flags &= ~TUN_TRANSIENT;
+		TUN_UNLOCK(tp);
+		break;
+	case TUNGTRANSIENT:
+		TUN_LOCK(tp);
+		*(int *)data = (tp->tun_flags & TUN_TRANSIENT) != 0;
+		TUN_UNLOCK(tp);
+		break;
 	case TUNGIFNAME:
 		ifrp = (struct ifreq *)data;
 		strlcpy(ifrp->ifr_name, TUN2IFP(tp)->if_xname, IFNAMSIZ);

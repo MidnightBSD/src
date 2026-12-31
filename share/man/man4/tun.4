@@ -1,7 +1,7 @@
 .\" $NetBSD: tun.4,v 1.1 1996/06/25 22:17:37 pk Exp $
 .\" Based on PR#2411
 .\"
-.Dd March 17, 2020
+.Dd December 31, 2026
 .Dt TUN 4
 .Os
 .Sh NAME
@@ -282,6 +282,16 @@ The argument should be a pointer to an
 the ioctl sets the value to one if the device is in
 .Dq multi-af
 mode, and zero otherwise.
+.It Dv TUNSTRANSIENT
+The argument is a pointer to an
+.Vt int .
+A nonzero value makes the interface transient so that the last close of
+the device destroys the interface.
+Zero restores the default behavior of retaining the interface after close.
+.It Dv TUNGTRANSIENT
+The argument is a pointer to an
+.Vt int .
+The ioctl stores one if the interface is transient and zero otherwise.
 .It Dv FIONBIO
 Turn non-blocking I/O for reads off or on, according as the argument
 .Vt int Ns 's

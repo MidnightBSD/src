@@ -1,6 +1,6 @@
 .\" Based on PR#2411
 .\"
-.Dd January 13, 2020
+.Dd December 31, 2026
 .Dt TAP 4
 .Os
 .Sh NAME
@@ -203,6 +203,16 @@ The argument should be a pointer to a
 The interface name will be returned in the
 .Va ifr_name
 field.
+.It Dv TAPSTRANSIENT
+The argument is a pointer to an
+.Vt int .
+A nonzero value makes the interface transient so that the last close of
+the device destroys the interface.
+Zero restores the default behavior of retaining the interface after close.
+.It Dv TAPGTRANSIENT
+The argument is a pointer to an
+.Vt int .
+The ioctl stores one if the interface is transient and zero otherwise.
 .It Dv FIONBIO
 Turn non-blocking I/O for reads off or on, according as the argument
 .Va int Ns 's
