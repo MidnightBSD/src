@@ -45,6 +45,7 @@
 #include <machine/bus.h>
 #if defined(__amd64__) || defined(__i386__)
 #include <machine/clock.h>
+#include <machine/cputypes.h>
 #include <machine/specialreg.h>
 #include <machine/md_var.h>
 #endif
@@ -131,6 +132,7 @@ struct acpi_cpu_device {
 #define PIIX4_PCNTRL_BST_EN	(1<<10)
 
 #define	CST_FFH_VENDOR_INTEL	1
+#define	CST_FFH_VENDOR_AMD	2
 #define	CST_FFH_INTEL_CL_C1IO	1
 #define	CST_FFH_INTEL_CL_MWAIT	2
 #define	CST_FFH_MWAIT_HW_COORD	0x0001
@@ -797,7 +799,7 @@ acpi_cpu_cx_cst(struct acpi_cpu_softc *sc)
     int		 i;
 #if defined(__i386__) || defined(__amd64__)
     uint64_t	 address;
-    int		 vendor, class, accsize;
+    int		 vendor, class, accsize, error;
 #endif
 
     ACPI_FUNCTION_TRACE((char *)(uintptr_t)__func__);
@@ -834,12 +836,24 @@ acpi_cpu_cx_cst(struct acpi_cpu_softc *sc)
      * C1 has been required since just after ACPI 1.0.
      * Reserve the first slot for it.
      */
+#if defined(__i386__) || defined(__amd64__)
+    if (cpu_vendor_id == CPU_VENDOR_AMD) {
+	if (cx_ptr->p_lvlx != NULL) {
+	    acpi_cpu_cx_cst_free_plvlx(sc->cpu_dev, cx_ptr);
+	    bus_delete_resource(sc->cpu_dev, cx_ptr->res_type,
+		cx_ptr->res_rid);
+	}
+	cx_ptr->do_mwait = false;
+    }
+#endif
     cx_ptr->type = ACPI_STATE_C0;
     cx_ptr++;
     sc->cpu_cx_count++;
 
     /* Set up all valid states. */
     for (i = 0; i < count; i++) {
+	if (sc->cpu_cx_count >= MAX_CX_STATES)
+	    break;
 	pkg = &top->Package.Elements[i + 1];
 	if (!ACPI_PKG_VALID(pkg, 4) ||
 	    acpi_PkgInt32(pkg, 1, &cx_ptr->type) != 0 ||
@@ -854,31 +868,55 @@ acpi_cpu_cx_cst(struct acpi_cpu_softc *sc)
 	case ACPI_STATE_C1:
 	    acpi_cpu_cx_cst_free_plvlx(sc->cpu_dev, cx_ptr);
 #if defined(__i386__) || defined(__amd64__)
+	    if (cpu_vendor_id == CPU_VENDOR_AMD)
+		cx_ptr->do_mwait = false;
 	    if (acpi_PkgFFH_IntelCpu(pkg, 0, &vendor, &class, &address,
-	      &accsize) == 0 && vendor == CST_FFH_VENDOR_INTEL) {
+	      &accsize) == 0 &&
+		(vendor == CST_FFH_VENDOR_INTEL ||
+		 (vendor == CST_FFH_VENDOR_AMD &&
+		  class == CST_FFH_INTEL_CL_MWAIT))) {
 		if (class == CST_FFH_INTEL_CL_C1IO) {
 		    /* C1 I/O then Halt */
 		    cx_ptr->res_rid = sc->cpu_cx_count;
-		    bus_set_resource(sc->cpu_dev, SYS_RES_IOPORT,
+		    if (cpu_vendor_id == CPU_VENDOR_AMD) {
+			if (sc->cpu_cx_states[0].type == ACPI_STATE_C0)
+			    cx_ptr->res_rid = 0;
+			cx_ptr->res_type = SYS_RES_IOPORT;
+		    }
+		    error = bus_set_resource(sc->cpu_dev, SYS_RES_IOPORT,
 		      cx_ptr->res_rid, address, 1);
-		    cx_ptr->p_lvlx = bus_alloc_resource_any(sc->cpu_dev,
-		      SYS_RES_IOPORT, &cx_ptr->res_rid, RF_ACTIVE |
-		      RF_SHAREABLE);
+		    if (error == 0 || cpu_vendor_id != CPU_VENDOR_AMD)
+			cx_ptr->p_lvlx = bus_alloc_resource_any(sc->cpu_dev,
+			  SYS_RES_IOPORT, &cx_ptr->res_rid, RF_ACTIVE |
+			  RF_SHAREABLE);
 		    if (cx_ptr->p_lvlx == NULL) {
-			bus_delete_resource(sc->cpu_dev, SYS_RES_IOPORT,
-			  cx_ptr->res_rid);
+			if (error == 0 || cpu_vendor_id != CPU_VENDOR_AMD)
+			    bus_delete_resource(sc->cpu_dev, SYS_RES_IOPORT,
+			      cx_ptr->res_rid);
 			device_printf(sc->cpu_dev,
 			  "C1 I/O failed to allocate port %d, "
 			  "degrading to C1 Halt", (int)address);
 		    }
 		} else if (class == CST_FFH_INTEL_CL_MWAIT) {
-		    acpi_cpu_cx_cst_mwait(cx_ptr, address, accsize);
+		    if (vendor == CST_FFH_VENDOR_INTEL ||
+			(vendor == CST_FFH_VENDOR_AMD &&
+			 cpu_mon_mwait_edx != 0))
+		        acpi_cpu_cx_cst_mwait(cx_ptr, address, accsize);
 		}
 	    }
 #endif
 	    if (sc->cpu_cx_states[0].type == ACPI_STATE_C0) {
 		/* This is the first C1 state.  Use the reserved slot. */
 		sc->cpu_cx_states[0] = *cx_ptr;
+#if defined(__i386__) || defined(__amd64__)
+		/*
+		 * The first C1 is moved into the reserved slot.  Do not
+		 * leave its I/O resource in the slot reused by the next
+		 * package.
+		 */
+		if (cpu_vendor_id == CPU_VENDOR_AMD)
+		    cx_ptr->p_lvlx = NULL;
+#endif
 	    } else {
 		sc->cpu_non_c2 = sc->cpu_cx_count;
 		sc->cpu_non_c3 = sc->cpu_cx_count;
@@ -922,6 +960,7 @@ acpi_cpu_cx_cst(struct acpi_cpu_softc *sc)
 	    acpi_PkgGas(sc->cpu_dev, pkg, 0, &cx_ptr->res_type,
 		&cx_ptr->res_rid, &cx_ptr->p_lvlx, RF_SHAREABLE);
 	    if (cx_ptr->p_lvlx) {
+		cx_ptr->do_mwait = false;
 		ACPI_DEBUG_PRINT((ACPI_DB_INFO,
 		     "acpi_cpu%d: Got C%d - %d latency\n",
 		     device_get_unit(sc->cpu_dev), cx_ptr->type,
