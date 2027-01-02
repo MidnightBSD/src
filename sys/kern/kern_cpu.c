@@ -240,6 +240,7 @@ cf_set_method(device_t dev, const struct cf_level *level, int priority)
 {
 	struct cpufreq_softc *sc;
 	const struct cf_setting *set;
+	struct cf_level *restored_level;
 	struct cf_saved_freq *saved_freq, *curr_freq;
 	struct pcpu *pc;
 	int error, i;
@@ -249,6 +250,7 @@ cf_set_method(device_t dev, const struct cf_level *level, int priority)
 	error = 0;
 	set = NULL;
 	saved_freq = NULL;
+	restored_level = NULL;
 
 	/* We are going to change levels so notify the pre-change handler. */
 	EVENTHANDLER_INVOKE(cpufreq_pre_change, level, &error);
@@ -300,7 +302,15 @@ cf_set_method(device_t dev, const struct cf_level *level, int priority)
 			error = ENXIO;
 			goto out;
 		}
-		level = &saved_freq->level;
+		/* Keep the level alive through the post-change notification. */
+		restored_level = malloc(sizeof(*restored_level), M_TEMP,
+		    M_NOWAIT);
+		if (restored_level == NULL) {
+			error = ENOMEM;
+			goto out;
+		}
+		*restored_level = saved_freq->level;
+		level = restored_level;
 		priority = saved_freq->priority;
 		CF_DEBUG("restoring saved level, freq %d prio %d\n",
 		    level->total_set.freq, priority);
@@ -387,7 +397,8 @@ skip:
 	 * Before recording the current level, check if we're going to a
 	 * higher priority.  If so, save the previous level and priority.
 	 */
-	if (sc->curr_level.total_set.freq != CPUFREQ_VAL_UNKNOWN &&
+	if (saved_freq == NULL &&
+	    sc->curr_level.total_set.freq != CPUFREQ_VAL_UNKNOWN &&
 	    priority > sc->curr_priority) {
 		CF_DEBUG("saving level, freq %d prio %d\n",
 		    sc->curr_level.total_set.freq, sc->curr_priority);
@@ -421,6 +432,7 @@ out:
 	EVENTHANDLER_INVOKE(cpufreq_post_change, level, error);
 	if (error && set)
 		device_printf(set->dev, "set freq failed, err %d\n", error);
+	free(restored_level, M_TEMP);
 
 	return (error);
 }
