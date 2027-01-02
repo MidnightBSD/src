@@ -230,6 +230,7 @@ tpmcrb_detach(device_t dev)
 	struct tpm_sc *sc;
 
 	sc = device_get_softc(dev);
+	tpm20_detach_begin(sc);
 	tpm20_release(sc);
 
 	if (sc->mem_res != NULL)
@@ -408,6 +409,7 @@ static device_method_t	tpmcrb_methods[] = {
 	DEVMETHOD(device_detach,	tpmcrb_detach),
 	DEVMETHOD(device_shutdown,	tpm20_shutdown),
 	DEVMETHOD(device_suspend,	tpm20_suspend),
+	DEVMETHOD(device_resume,	tpm20_resume),
 	{0, 0}
 };
 static driver_t	tpmcrb_driver = {

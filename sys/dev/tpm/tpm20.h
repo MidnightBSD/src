@@ -110,7 +110,10 @@ struct tpm_sc {
 
 	struct cdev	*sc_cdev;
 	bool		common_initialized;
+	bool		detaching;	/* Protected by bus topology lock. */
 	bool		dying;		/* Protected by dev_lock. */
+	bool		suspended;	/* Protected by dev_lock. */
+	bool		resume_failed;	/* Protected by dev_lock. */
 
 	struct sx 	dev_lock;
 	struct cv	buf_cv;
@@ -126,6 +129,7 @@ struct tpm_sc {
 	struct taskqueue	*workqueue;
 	struct timeout_task	discard_buffer_task;
 	sbintime_t		discard_deadline;
+	sbintime_t		suspend_discard_remaining;
 #ifdef TPM_HARVEST
 	struct timeout_task 	harvest_task;
 #endif
@@ -134,9 +138,11 @@ struct tpm_sc {
 };
 
 int tpm20_suspend(device_t dev);
+int tpm20_resume(device_t dev);
 int tpm20_shutdown(device_t dev);
 int32_t tpm20_get_timeout(uint32_t command);
 int tpm20_init(struct tpm_sc *sc);
+void tpm20_detach_begin(struct tpm_sc *sc);
 void tpm20_release(struct tpm_sc *sc);
 
 /* Small helper routines for io ops */
