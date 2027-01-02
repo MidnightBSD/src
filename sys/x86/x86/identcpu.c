@@ -95,6 +95,7 @@ u_int	amd_feature2;		/* AMD feature flags */
 u_int	amd_rascap;		/* AMD RAS capabilities */
 u_int	amd_pminfo;		/* AMD advanced power management info */
 u_int	amd_extended_feature_extensions;
+u_int	amd_extended_feature2;	/* AMD 8000_0021h eax */
 u_int	via_feature_rng;	/* VIA RNG features */
 u_int	via_feature_xcrypt;	/* VIA ACE features */
 u_int	cpu_high;		/* Highest arg to CPUID */
@@ -1707,6 +1708,10 @@ finishidentcpu(void)
 		cpu_procinfo3 = regs[3];
 	} else {
 		cpu_maxphyaddr = (cpu_feature & CPUID_PAE) != 0 ? 36 : 32;
+	}
+	if (cpu_exthigh >= 0x80000021) {
+		do_cpuid(0x80000021, regs);
+		amd_extended_feature2 = regs[0];
 	}
 
 #ifdef __i386__

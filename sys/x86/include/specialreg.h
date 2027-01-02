@@ -92,6 +92,7 @@
 #define	EFER_FFXSR 0x000004000	/* Fast FXSAVE/FSRSTOR */
 #define	EFER_TCE   0x000008000	/* Translation Cache Extension */
 #define	EFER_MCOMMIT	0x00020000	/* Enable MCOMMIT (AMD) */
+#define	EFER_AIBRSE	0x00200000	/* Automatic IBRS enable (AMD) */
 
 /*
  * Intel Extended Features registers
@@ -399,6 +400,9 @@
 #define	AMDPM_HW_PSTATE		0x00000080
 #define	AMDPM_TSC_INVARIANT	0x00000100
 #define	AMDPM_CPB		0x00000200
+
+/* AMD extended function 8000_0021h eax. */
+#define	AMDFE2_AUTOIBRS	0x00000100
 
 /*
  * AMD extended function 8000_0008h ebx info (amd_extended_feature_extensions)
