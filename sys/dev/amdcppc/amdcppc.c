@@ -55,6 +55,7 @@
 #include <sys/systm.h>
 
 #include <machine/cputypes.h>
+#include <machine/cpufunc.h>
 #include <machine/md_var.h>
 #include <machine/specialreg.h>
 
@@ -166,6 +167,17 @@ amd_cppc_rdmsr(struct amd_cppc_softc *sc, uint32_t msr){
 	val = rdmsr(msr);
 	amd_cppc_unbind_cpu();
 	return (val);
+}
+
+static int
+amd_cppc_rdmsr_safe(struct amd_cppc_softc *sc, uint32_t msr, uint64_t *val)
+{
+	int error;
+
+	amd_cppc_bind_cpu(sc->cpu_id);
+	error = rdmsr_safe(msr, val);
+	amd_cppc_unbind_cpu();
+	return (error);
 }
 
 /*
@@ -292,29 +304,36 @@ static int
 amd_cppc_read_caps(struct amd_cppc_softc *sc)
 {
 	uint64_t	cap1;
+	uint8_t		highest_perf, nominal_perf, lowest_nonlinear_perf;
+	uint8_t		lowest_perf;
+	int		error;
 
-	cap1 = amd_cppc_rdmsr(sc, MSR_AMD_CPPC_CAP1);
-	sc->highest_perf = AMD_CPPC_HIGHEST_PERF(cap1);
-	sc->nominal_perf = AMD_CPPC_NOMINAL_PERF(cap1);
-	sc->lowest_nonlinear_perf = AMD_CPPC_LOWNONLIN_PERF(cap1);
-	sc->lowest_perf = AMD_CPPC_LOWEST_PERF(cap1);
+	error = amd_cppc_rdmsr_safe(sc, MSR_AMD_CPPC_CAP1, &cap1);
+	if (error != 0)
+		return (error);
+	highest_perf = AMD_CPPC_HIGHEST_PERF(cap1);
+	nominal_perf = AMD_CPPC_NOMINAL_PERF(cap1);
+	lowest_nonlinear_perf = AMD_CPPC_LOWNONLIN_PERF(cap1);
+	lowest_perf = AMD_CPPC_LOWEST_PERF(cap1);
 
-	if (sc->highest_perf == 0 || sc->nominal_perf == 0 ||
-	    sc->lowest_perf == 0) {
+	if (highest_perf == 0 || nominal_perf == 0 || lowest_perf == 0) {
 		device_printf(sc->dev, "invalid CPPC capabilities on CPU %d: "
 			   "highest=%u nominal=%u lowest_nl=%u lowest=%u\n",
-			      sc->cpu_id, sc->highest_perf, sc->nominal_perf,
-			      sc->lowest_nonlinear_perf, sc->lowest_perf);
+			      sc->cpu_id, highest_perf, nominal_perf,
+			      lowest_nonlinear_perf, lowest_perf);
 		return (ENXIO);
 	}
 
-	if (sc->lowest_perf > sc->nominal_perf ||
-	    sc->nominal_perf > sc->highest_perf) {
+	if (lowest_perf > nominal_perf || nominal_perf > highest_perf) {
 		device_printf(sc->dev, "inconsistent CPPC capabilities on "
 			      "CPU %d\n", sc->cpu_id);
 		return (ENXIO);
 	}
 
+	sc->highest_perf = highest_perf;
+	sc->nominal_perf = nominal_perf;
+	sc->lowest_nonlinear_perf = lowest_nonlinear_perf;
+	sc->lowest_perf = lowest_perf;
 	return (0);
 }
 
@@ -367,6 +386,8 @@ amd_cppc_supported(void)
 		return (false);
 
 	/* Check CPPC bit in extended features */
+	if (cpu_exthigh < CPUID_AMD_EXT_FEATURES)
+		return (false);
 	do_cpuid(CPUID_AMD_EXT_FEATURES, regs);
 	if ((regs[1] & AMDFEID_CPPC) == 0)
 		return (false);
