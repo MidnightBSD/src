@@ -1839,19 +1839,15 @@ svm_pmap_activate(struct svm_vcpu *vcpu, pmap_t pmap)
 	 *	asidgen		eptgen	      Action
 	 *	mismatch	mismatch
 	 *	   0		   0		(a)
-	 *	   0		   1		(b1) or (b2)
+	 *	   0		   1		(b)
 	 *	   1		   0		(c)
 	 *	   1		   1		(d)
 	 *
 	 * (a) There is no mismatch in eptgen or ASID generation and therefore
 	 *     no further action is needed.
 	 *
-	 * (b1) If the cpu supports FlushByAsid then the vcpu's ASID is
-	 *      retained and the TLB entries associated with this ASID
-	 *      are flushed by VMRUN.
-	 *
-	 * (b2) If the cpu does not support FlushByAsid then a new ASID is
-	 *      allocated.
+	 * (b) A new ASID is allocated.  Flushing the existing ASID may not
+	 *     invalidate cached nested page table walk state.
 	 *
 	 * (c) A new ASID is allocated.
 	 *
@@ -1865,10 +1861,8 @@ svm_pmap_activate(struct svm_vcpu *vcpu, pmap_t pmap)
 	if (vcpu->asid.gen != asid[cpu].gen) {
 		alloc_asid = true;	/* (c) and (d) */
 	} else if (vcpu->eptgen != eptgen) {
-		if (flush_by_asid())
-			ctrl->tlb_ctrl = VMCB_TLB_FLUSH_GUEST;	/* (b1) */
-		else
-			alloc_asid = true;			/* (b2) */
+		/* A new ASID avoids reusing cached NPT walk state. */
+		alloc_asid = true;				/* (b) */
 	} else {
 		/*
 		 * This is the common case (a).
