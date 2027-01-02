@@ -437,11 +437,27 @@ out:
 	return (error);
 }
 
+/* Initialize fields that a driver may leave unspecified. */
+static void
+cpufreq_init_setting(struct cf_setting *set)
+{
+	size_t i;
+
+	memset(set, 0, sizeof(*set));
+	set->freq = CPUFREQ_VAL_UNKNOWN;
+	set->volts = CPUFREQ_VAL_UNKNOWN;
+	set->power = CPUFREQ_VAL_UNKNOWN;
+	set->lat = CPUFREQ_VAL_UNKNOWN;
+	for (i = 0; i < nitems(set->spec); i++)
+		set->spec[i] = CPUFREQ_VAL_UNKNOWN;
+}
+
 static int
 cpufreq_get_frequency(device_t dev)
 {
 	struct cf_setting set;
 
+	cpufreq_init_setting(&set);
 	if (CPUFREQ_DRV_GET(dev, &set) != 0)
 		return (-1);
 
@@ -498,6 +514,7 @@ cf_get_method(device_t dev, struct cf_level *level)
 		 * first try the driver and if that fails, fall back to
 		 * estimating.
 		 */
+		cpufreq_init_setting(&set);
 		if (CPUFREQ_DRV_GET(sc->cf_drv_dev, &set) == 0) {
 			sc->curr_level.total_set = set;
 			CF_DEBUG("get returning immediate freq %d\n",
@@ -591,7 +608,7 @@ cpufreq_add_levels(device_t cf_dev, struct cf_setting_lst *rel_sets)
 	struct cf_setting *sets;
 	device_t dev;
 	struct cpufreq_softc *sc;
-	int type, set_count, error;
+	int type, set_count, error, i;
 
 	sc = device_get_softc(cf_dev);
 	dev = sc->cf_drv_dev;
@@ -617,10 +634,22 @@ cpufreq_add_levels(device_t cf_dev, struct cf_setting_lst *rel_sets)
 	if (sets == NULL)
 		return (ENOMEM);
 
+	for (i = 0; i < MAX_SETTINGS; i++)
+		cpufreq_init_setting(&sets[i]);
 	set_count = MAX_SETTINGS;
 	error = CPUFREQ_DRV_SETTINGS(dev, sets, &set_count);
 	if (error != 0 || set_count == 0)
 		goto out;
+	if (set_count < 0 || set_count > MAX_SETTINGS) {
+		error = EINVAL;
+		goto out;
+	}
+	for (i = 0; i < set_count; i++) {
+		if (sets[i].dev != dev) {
+			error = EINVAL;
+			goto out;
+		}
+	}
 
 	/* Add the settings to our absolute/relative lists. */
 	switch (type & CPUFREQ_TYPE_MASK) {
@@ -1070,9 +1099,15 @@ cpufreq_settings_sysctl(SYSCTL_HANDLER_ARGS)
 		sbuf_delete(&sb);
 		return (ENOMEM);
 	}
+	for (i = 0; i < set_count; i++)
+		cpufreq_init_setting(&sets[i]);
 	error = CPUFREQ_DRV_SETTINGS(dev, sets, &set_count);
 	if (error)
 		goto out;
+	if (set_count < 0 || set_count > MAX_SETTINGS) {
+		error = EINVAL;
+		goto out;
+	}
 	if (set_count) {
 		for (i = 0; i < set_count; i++)
 			sbuf_printf(&sb, "%d/%d ", sets[i].freq, sets[i].power);
