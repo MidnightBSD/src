@@ -42,7 +42,7 @@
 MALLOC_DECLARE(M_TPM20);
 MALLOC_DEFINE(M_TPM20, "tpm_buffer", "buffer for tpm 2.0 driver");
 
-static void tpm20_discard_buffer(void *arg);
+static void tpm20_discard_buffer(void *arg, int pending);
 #ifdef TPM_HARVEST
 static void tpm20_harvest(void *arg, int unused);
 #endif
@@ -73,8 +73,11 @@ tpm20_read(struct cdev *dev, struct uio *uio, int flags)
 
 	sc = (struct tpm_sc *)dev->si_drv1;
 
-	callout_stop(&sc->discard_buffer_callout);
 	sx_xlock(&sc->dev_lock);
+	if (sc->dying) {
+		sx_xunlock(&sc->dev_lock);
+		return (ENXIO);
+	}
 	if (sc->owner_tid != uio->uio_td->td_tid) {
 		sx_xunlock(&sc->dev_lock);
 		return (EPERM);
@@ -82,6 +85,9 @@ tpm20_read(struct cdev *dev, struct uio *uio, int flags)
 
 	bytes_to_transfer = MIN(sc->pending_data_length, uio->uio_resid);
 	if (bytes_to_transfer > 0) {
+		taskqueue_cancel_timeout(sc->workqueue,
+		    &sc->discard_buffer_task, NULL);
+		sc->discard_deadline = 0;
 		result = uiomove((caddr_t) sc->buf, bytes_to_transfer, uio);
 		memset(sc->buf, 0, TPM_BUFSIZE);
 		sc->pending_data_length = 0;
@@ -119,8 +125,12 @@ tpm20_write(struct cdev *dev, struct uio *uio, int flags)
 
 	sx_xlock(&sc->dev_lock);
 
-	while (sc->pending_data_length != 0)
+	while (sc->pending_data_length != 0 && !sc->dying)
 		cv_wait(&sc->buf_cv, &sc->dev_lock);
+	if (sc->dying) {
+		sx_xunlock(&sc->dev_lock);
+		return (ENXIO);
+	}
 
 	result = uiomove(sc->buf, byte_count, uio);
 	if (result != 0) {
@@ -131,8 +141,11 @@ tpm20_write(struct cdev *dev, struct uio *uio, int flags)
 	result = sc->transmit(sc, byte_count);
 
 	if (result == 0) {
-		callout_reset(&sc->discard_buffer_callout,
-		    TPM_READ_TIMEOUT / tick, tpm20_discard_buffer, sc);
+		sc->discard_deadline = sbinuptime() +
+		    (sbintime_t)TPM_READ_TIMEOUT * SBT_1US;
+		taskqueue_enqueue_timeout_sbt(sc->workqueue,
+		    &sc->discard_buffer_task, sc->discard_deadline, 0,
+		    C_ABSOLUTE);
 		sc->owner_tid = uio->uio_td->td_tid;
 	}
 
@@ -141,18 +154,31 @@ tpm20_write(struct cdev *dev, struct uio *uio, int flags)
 }
 
 static void
-tpm20_discard_buffer(void *arg)
+tpm20_discard_buffer(void *arg, int pending __unused)
 {
 	struct tpm_sc *sc;
 
-	sc = (struct tpm_sc *)arg;
-	if (callout_pending(&sc->discard_buffer_callout))
-		return;
-
+	sc = arg;
 	sx_xlock(&sc->dev_lock);
+	/*
+	 * A task queued for an older response may run after a new response
+	 * has armed its own timeout.
+	 */
+	if (sc->dying || sc->pending_data_length == 0) {
+		sx_xunlock(&sc->dev_lock);
+		return;
+	}
+	if (sbinuptime() < sc->discard_deadline) {
+		taskqueue_enqueue_timeout_sbt(sc->workqueue,
+		    &sc->discard_buffer_task, sc->discard_deadline, 0,
+		    C_ABSOLUTE);
+		sx_xunlock(&sc->dev_lock);
+		return;
+	}
 
 	memset(sc->buf, 0, TPM_BUFSIZE);
 	sc->pending_data_length = 0;
+	sc->discard_deadline = 0;
 
 	cv_signal(&sc->buf_cv);
 	sx_xunlock(&sc->dev_lock);
@@ -164,8 +190,14 @@ tpm20_discard_buffer(void *arg)
 int
 tpm20_open(struct cdev *dev, int flag, int mode, struct thread *td)
 {
+	struct tpm_sc *sc;
+	int error;
 
-	return (0);
+	sc = dev->si_drv1;
+	sx_xlock(&sc->dev_lock);
+	error = sc->dying ? ENXIO : 0;
+	sx_xunlock(&sc->dev_lock);
+	return (error);
 }
 
 int
@@ -192,8 +224,32 @@ tpm20_init(struct tpm_sc *sc)
 	sc->buf = malloc(TPM_BUFSIZE, M_TPM20, M_WAITOK);
 	sx_init(&sc->dev_lock, "TPM driver lock");
 	cv_init(&sc->buf_cv, "TPM buffer cv");
-	callout_init(&sc->discard_buffer_callout, 1);
 	sc->pending_data_length = 0;
+	sc->dying = false;
+
+	/*
+	 * Use a private sleepable queue so discard and detach cannot
+	 * deadlock a shared taskqueue.
+	 */
+	sc->workqueue = taskqueue_create("tpm20", M_WAITOK,
+	    taskqueue_thread_enqueue, &sc->workqueue);
+	result = taskqueue_start_threads(&sc->workqueue, 1, PI_DISK,
+	    "tpm20 %s", device_get_nameunit(sc->dev));
+	if (result != 0) {
+		taskqueue_free(sc->workqueue);
+		sc->workqueue = NULL;
+		cv_destroy(&sc->buf_cv);
+		sx_destroy(&sc->dev_lock);
+		free(sc->buf, M_TPM20);
+		sc->buf = NULL;
+		return (result);
+	}
+	TIMEOUT_TASK_INIT(sc->workqueue, &sc->discard_buffer_task, 0,
+	    tpm20_discard_buffer, sc);
+#ifdef TPM_HARVEST
+	TIMEOUT_TASK_INIT(sc->workqueue, &sc->harvest_task, 0,
+	    tpm20_harvest, sc);
+#endif
 
 	make_dev_args_init(&args);
 	args.mda_devsw = &tpm20_cdevsw;
@@ -202,15 +258,21 @@ tpm20_init(struct tpm_sc *sc)
 	args.mda_mode = TPM_CDEV_PERM_FLAG;
 	args.mda_si_drv1 = sc;
 	result = make_dev_s(&args, &sc->sc_cdev, TPM_CDEV_NAME);
-	if (result != 0)
-		tpm20_release(sc);
+	if (result != 0) {
+		taskqueue_free(sc->workqueue);
+		sc->workqueue = NULL;
+		cv_destroy(&sc->buf_cv);
+		sx_destroy(&sc->dev_lock);
+		free(sc->buf, M_TPM20);
+		sc->buf = NULL;
+		return (result);
+	}
 
 #ifdef TPM_HARVEST
 	random_harvest_register_source(RANDOM_PURE_TPM);
-	TIMEOUT_TASK_INIT(taskqueue_thread, &sc->harvest_task, 0,
-	    tpm20_harvest, sc);
-	taskqueue_enqueue_timeout(taskqueue_thread, &sc->harvest_task, 0);
+	taskqueue_enqueue_timeout(sc->workqueue, &sc->harvest_task, 0);
 #endif
+	sc->common_initialized = true;
 
 	return (result);
 
@@ -220,19 +282,37 @@ void
 tpm20_release(struct tpm_sc *sc)
 {
 
+	if (!sc->common_initialized)
+		return;
+
+	/*
+	 * Wake blocked writers and the harvest task before destroy_dev waits
+	 * for active device operations.  Do not hold dev_lock while draining.
+	 */
+	sx_xlock(&sc->dev_lock);
+	sc->dying = true;
+	cv_broadcast(&sc->buf_cv);
+	sx_xunlock(&sc->dev_lock);
+
+	if (sc->sc_cdev != NULL) {
+		destroy_dev(sc->sc_cdev);
+		sc->sc_cdev = NULL;
+	}
+	taskqueue_cancel_timeout(sc->workqueue, &sc->discard_buffer_task,
+	    NULL);
+	taskqueue_drain_timeout(sc->workqueue, &sc->discard_buffer_task);
 #ifdef TPM_HARVEST
-	if (device_is_attached(sc->dev))
-		taskqueue_drain_timeout(taskqueue_thread, &sc->harvest_task);
+	taskqueue_cancel_timeout(sc->workqueue, &sc->harvest_task, NULL);
+	taskqueue_drain_timeout(sc->workqueue, &sc->harvest_task);
 	random_harvest_deregister_source(RANDOM_PURE_TPM);
 #endif
-
-	if (sc->buf != NULL)
-		free(sc->buf, M_TPM20);
-
-	sx_destroy(&sc->dev_lock);
+	taskqueue_free(sc->workqueue);
+	sc->workqueue = NULL;
+	free(sc->buf, M_TPM20);
+	sc->buf = NULL;
 	cv_destroy(&sc->buf_cv);
-	if (sc->sc_cdev != NULL)
-		destroy_dev(sc->sc_cdev);
+	sx_destroy(&sc->dev_lock);
+	sc->common_initialized = false;
 }
 
 int
@@ -268,8 +348,20 @@ tpm20_harvest(void *arg, int unused)
 
 	sc = arg;
 	sx_xlock(&sc->dev_lock);
-	while (sc->pending_data_length != 0)
-		cv_wait(&sc->buf_cv, &sc->dev_lock);
+	if (sc->dying) {
+		sx_xunlock(&sc->dev_lock);
+		return;
+	}
+	/*
+	 * The discard task uses this same queue, so it must not wait here
+	 * for a response that only the discard task can clear.
+	 */
+	if (sc->pending_data_length != 0) {
+		taskqueue_enqueue_timeout(sc->workqueue, &sc->harvest_task,
+		    hz * TPM_HARVEST_INTERVAL);
+		sx_xunlock(&sc->dev_lock);
+		return;
+	}
 
 	memcpy(sc->buf, cmd, sizeof(cmd));
 	result = sc->transmit(sc, sizeof(cmd));
@@ -290,12 +382,12 @@ tpm20_harvest(void *arg, int unused)
 			entropy_size);
 	}
 
+	if (!sc->dying)
+		taskqueue_enqueue_timeout(sc->workqueue, &sc->harvest_task,
+		    hz * TPM_HARVEST_INTERVAL);
 	sx_xunlock(&sc->dev_lock);
 	if (entropy_size > 0)
 		random_harvest_queue(entropy, entropy_size, RANDOM_PURE_TPM);
-
-	taskqueue_enqueue_timeout(taskqueue_thread, &sc->harvest_task,
-	    hz * TPM_HARVEST_INTERVAL);
 }
 #endif	/* TPM_HARVEST */
 

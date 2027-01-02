@@ -43,6 +43,7 @@
 #include <sys/rman.h>
 #include <sys/sx.h>
 #include <sys/taskqueue.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 
 #include <machine/bus.h>
@@ -108,6 +109,8 @@ struct tpm_sc {
 	int		irq_rid;
 
 	struct cdev	*sc_cdev;
+	bool		common_initialized;
+	bool		dying;		/* Protected by dev_lock. */
 
 	struct sx 	dev_lock;
 	struct cv	buf_cv;
@@ -120,7 +123,9 @@ struct tpm_sc {
 	size_t		pending_data_length;
 	lwpid_t		owner_tid;
 
-	struct callout 	discard_buffer_callout;
+	struct taskqueue	*workqueue;
+	struct timeout_task	discard_buffer_task;
+	sbintime_t		discard_deadline;
 #ifdef TPM_HARVEST
 	struct timeout_task 	harvest_task;
 #endif
