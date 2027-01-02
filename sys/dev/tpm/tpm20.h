@@ -108,6 +108,7 @@ struct tpm_sc {
 	int		irq_rid;
 
 	struct cdev	*sc_cdev;
+	bool		common_initialized;
 
 	struct sx 	dev_lock;
 	struct cv	buf_cv;
