@@ -31,6 +31,11 @@
 #include "tpm20.h"
 
 #define TPM_HARVEST_SIZE     16
+#define	TPM2_RC_SUCCESS		0x0000
+#define	TPM2_RC_INITIALIZE	0x0100
+#define	TPM2_RC_TESTING		0x090a
+#define	TPM2_RC_RETRY		0x0922
+#define	TPM2_RESUME_ATTEMPTS	3
 /*
  * Perform a harvest every 10 seconds.
  * Since discrete TPMs are painfully slow
@@ -46,7 +51,12 @@ static void tpm20_discard_buffer(void *arg, int pending);
 #ifdef TPM_HARVEST
 static void tpm20_harvest(void *arg, int unused);
 #endif
-static int  tpm20_save_state(device_t dev, bool suspend);
+struct tpm20_power_result {
+	bool		rc_valid;
+	uint32_t	rc;
+};
+static int  tpm20_power_command(struct tpm_sc *sc, uint8_t *buffer,
+    bool startup, bool suspend, struct tpm20_power_result *result);
 
 static d_open_t		tpm20_open;
 static d_close_t	tpm20_close;
@@ -74,9 +84,11 @@ tpm20_read(struct cdev *dev, struct uio *uio, int flags)
 	sc = (struct tpm_sc *)dev->si_drv1;
 
 	sx_xlock(&sc->dev_lock);
-	if (sc->dying) {
+	if (sc->dying || sc->suspended) {
+		int error = sc->dying ? ENXIO :
+		    sc->resume_failed ? EIO : EBUSY;
 		sx_xunlock(&sc->dev_lock);
-		return (ENXIO);
+		return (error);
 	}
 	if (sc->owner_tid != uio->uio_td->td_tid) {
 		sx_xunlock(&sc->dev_lock);
@@ -125,11 +137,14 @@ tpm20_write(struct cdev *dev, struct uio *uio, int flags)
 
 	sx_xlock(&sc->dev_lock);
 
-	while (sc->pending_data_length != 0 && !sc->dying)
+	while (sc->pending_data_length != 0 &&
+	    !sc->dying && !sc->suspended)
 		cv_wait(&sc->buf_cv, &sc->dev_lock);
-	if (sc->dying) {
+	if (sc->dying || sc->suspended) {
+		int error = sc->dying ? ENXIO :
+		    sc->resume_failed ? EIO : EBUSY;
 		sx_xunlock(&sc->dev_lock);
-		return (ENXIO);
+		return (error);
 	}
 
 	result = uiomove(sc->buf, byte_count, uio);
@@ -164,7 +179,8 @@ tpm20_discard_buffer(void *arg, int pending __unused)
 	 * A task queued for an older response may run after a new response
 	 * has armed its own timeout.
 	 */
-	if (sc->dying || sc->pending_data_length == 0) {
+	if (sc->dying || sc->suspended ||
+	    sc->pending_data_length == 0) {
 		sx_xunlock(&sc->dev_lock);
 		return;
 	}
@@ -195,7 +211,8 @@ tpm20_open(struct cdev *dev, int flag, int mode, struct thread *td)
 
 	sc = dev->si_drv1;
 	sx_xlock(&sc->dev_lock);
-	error = sc->dying ? ENXIO : 0;
+	error = sc->dying ? ENXIO : sc->resume_failed ? EIO :
+	    sc->suspended ? EBUSY : 0;
 	sx_xunlock(&sc->dev_lock);
 	return (error);
 }
@@ -226,6 +243,8 @@ tpm20_init(struct tpm_sc *sc)
 	cv_init(&sc->buf_cv, "TPM buffer cv");
 	sc->pending_data_length = 0;
 	sc->dying = false;
+	sc->suspended = false;
+	sc->resume_failed = false;
 
 	/*
 	 * Use a private sleepable queue so discard and detach cannot
@@ -279,6 +298,15 @@ tpm20_init(struct tpm_sc *sc)
 }
 
 void
+tpm20_detach_begin(struct tpm_sc *sc)
+{
+
+	bus_topo_lock();
+	sc->detaching = true;
+	bus_topo_unlock();
+}
+
+void
 tpm20_release(struct tpm_sc *sc)
 {
 
@@ -315,16 +343,198 @@ tpm20_release(struct tpm_sc *sc)
 	sc->common_initialized = false;
 }
 
+/*
+ * Keep a pending user response intact while issuing the internal TPM command.
+ * Both transmit implementations use sc->buf and pending_data_length.
+ */
+static int
+tpm20_power_command(struct tpm_sc *sc, uint8_t *buffer, bool startup,
+    bool suspend, struct tpm20_power_result *result)
+{
+	uint8_t *saved_buf;
+	size_t saved_length;
+	uint32_t response;
+	int error;
+
+	sx_assert(&sc->dev_lock, SA_XLOCKED);
+	result->rc_valid = false;
+	result->rc = 0;
+	saved_buf = sc->buf;
+	saved_length = sc->pending_data_length;
+	sc->buf = buffer;
+	sc->pending_data_length = 0;
+
+	/* TPM_ST_NO_SESSIONS, 12-byte command, command code, state type. */
+	memset(buffer, 0, TPM_BUFSIZE);
+	buffer[0] = 0x80;
+	buffer[1] = 0x01;
+	buffer[5] = 12;
+	buffer[8] = 0x01;
+	buffer[9] = startup ? 0x44 : 0x45;
+	buffer[11] = (startup || suspend) ? 1 : 0;
+	error = sc->transmit(sc, 12);
+	if (error == 0) {
+		if (sc->pending_data_length != TPM_HEADER_SIZE ||
+		    be16dec(buffer) != 0x8001 ||
+		    be32dec(buffer + 2) != TPM_HEADER_SIZE) {
+			error = EPROTO;
+		} else {
+			response = be32dec(buffer + 6);
+			result->rc_valid = true;
+			result->rc = response;
+			/* Startup may report TPM_RC_INITIALIZE (already started). */
+			if (response != TPM2_RC_SUCCESS &&
+			    !(startup && response == TPM2_RC_INITIALIZE))
+				error = EIO;
+		}
+	}
+	sc->buf = saved_buf;
+	sc->pending_data_length = saved_length;
+	return (error);
+}
+
+static int
+tpm20_quiesce(device_t dev, bool suspend)
+{
+	struct tpm_sc *sc;
+	struct tpm20_power_result result;
+	uint8_t *buffer;
+	sbintime_t now;
+	int error;
+
+	/* Transmit and allocation may sleep while a detach is requested. */
+	bus_topo_lock();
+	sc = device_get_softc(dev);
+	if (sc == NULL || !device_is_attached(dev) || sc->detaching ||
+	    !sc->common_initialized) {
+		bus_topo_unlock();
+		return (ENXIO);
+	}
+	device_busy(dev);
+	bus_topo_unlock();
+	buffer = malloc(TPM_BUFSIZE, M_TPM20, M_WAITOK);
+	sx_xlock(&sc->dev_lock);
+	if (sc->dying)
+		error = ENXIO;
+	else if (sc->suspended)
+		error = 0;
+	else {
+		error = tpm20_power_command(sc, buffer, false, suspend, &result);
+		if (error == 0) {
+			sc->suspended = true;
+			if (sc->pending_data_length != 0) {
+				now = sbinuptime();
+				sc->suspend_discard_remaining =
+				    sc->discard_deadline > now ?
+				    sc->discard_deadline - now : 0;
+				taskqueue_cancel_timeout(sc->workqueue,
+				    &sc->discard_buffer_task, NULL);
+			}
+#ifdef TPM_HARVEST
+			taskqueue_cancel_timeout(sc->workqueue,
+			    &sc->harvest_task, NULL);
+#endif
+			cv_broadcast(&sc->buf_cv);
+		}
+	}
+	sx_xunlock(&sc->dev_lock);
+	free(buffer, M_TPM20);
+	bus_topo_lock();
+	device_unbusy(dev);
+	bus_topo_unlock();
+	return (error);
+}
+
 int
 tpm20_suspend(device_t dev)
 {
-	return (tpm20_save_state(dev, true));
+
+	return (tpm20_quiesce(dev, true));
 }
 
 int
 tpm20_shutdown(device_t dev)
 {
-	return (tpm20_save_state(dev, false));
+
+	return (tpm20_quiesce(dev, false));
+}
+
+int
+tpm20_resume(device_t dev)
+{
+	struct tpm_sc *sc;
+	struct tpm20_power_result result;
+	uint8_t *buffer;
+	int attempts, error;
+
+	/* Transmit and allocation may sleep while a detach is requested. */
+	bus_topo_lock();
+	sc = device_get_softc(dev);
+	if (sc == NULL || !device_is_attached(dev) || sc->detaching ||
+	    !sc->common_initialized) {
+		bus_topo_unlock();
+		return (ENXIO);
+	}
+	device_busy(dev);
+	bus_topo_unlock();
+	buffer = malloc(TPM_BUFSIZE, M_TPM20, M_WAITOK);
+	sx_xlock(&sc->dev_lock);
+	if (sc->dying)
+		error = ENXIO;
+	else if (!sc->suspended)
+		error = 0;
+	else {
+		/*
+		 * The bus resume wrapper ignores a driver error.  Retry a
+		 * bounded number of times, and expose permanent failure to
+		 * clients rather than leaving them with a misleading EBUSY.
+		 */
+		for (attempts = 1; ; attempts++) {
+			error = tpm20_power_command(sc, buffer, true, true,
+			    &result);
+			if (error == 0 || !result.rc_valid ||
+			    (result.rc != TPM2_RC_RETRY &&
+			    result.rc != TPM2_RC_TESTING) ||
+			    attempts == TPM2_RESUME_ATTEMPTS)
+				break;
+			pause("tpmresume", MAX(hz / 10, 1));
+		}
+		if (error == 0) {
+			sc->resume_failed = false;
+			sc->suspended = false;
+			if (sc->pending_data_length != 0) {
+				sc->discard_deadline = sbinuptime() +
+				    MAX(sc->suspend_discard_remaining, 1);
+				taskqueue_enqueue_timeout_sbt(sc->workqueue,
+				    &sc->discard_buffer_task,
+				    sc->discard_deadline, 0, C_ABSOLUTE);
+			}
+#ifdef TPM_HARVEST
+			taskqueue_enqueue_timeout(sc->workqueue,
+			    &sc->harvest_task, hz * TPM_HARVEST_INTERVAL);
+#endif
+			cv_broadcast(&sc->buf_cv);
+		} else {
+			sc->resume_failed = true;
+			if (result.rc_valid)
+				device_printf(dev,
+				    "TPM2 Startup returned 0x%x after %d "
+				    "attempt(s); device unavailable\n",
+				    result.rc, attempts);
+			else
+				device_printf(dev,
+				    "TPM2 Startup failed after %d attempt(s): "
+				    "%d; device unavailable\n",
+				    attempts, error);
+			cv_broadcast(&sc->buf_cv);
+		}
+	}
+	sx_xunlock(&sc->dev_lock);
+	free(buffer, M_TPM20);
+	bus_topo_lock();
+	device_unbusy(dev);
+	bus_topo_unlock();
+	return (error);
 }
 
 #ifdef TPM_HARVEST
@@ -348,7 +558,7 @@ tpm20_harvest(void *arg, int unused)
 
 	sc = arg;
 	sx_xlock(&sc->dev_lock);
-	if (sc->dying) {
+	if (sc->dying || sc->suspended) {
 		sx_xunlock(&sc->dev_lock);
 		return;
 	}
@@ -391,37 +601,6 @@ tpm20_harvest(void *arg, int unused)
 }
 #endif	/* TPM_HARVEST */
 
-static int
-tpm20_save_state(device_t dev, bool suspend)
-{
-	struct tpm_sc *sc;
-	uint8_t save_cmd[] = {
-		0x80, 0x01,             /* TPM_ST_NO_SESSIONS tag*/
-		0x00, 0x00, 0x00, 0x0C, /* cmd length */
-		0x00, 0x00, 0x01, 0x45, /* cmd TPM_CC_Shutdown */
-		0x00, 0x00              /* TPM_SU_STATE */
-	};
-
-	sc = device_get_softc(dev);
-
-	/*
-	 * Inform the TPM whether we are going to suspend or reboot/shutdown.
-	 */
-	if (suspend)
-		save_cmd[11] = 1; /* TPM_SU_STATE */
-
-	if (sc == NULL || sc->buf == NULL)
-		return (0);
-
-	sx_xlock(&sc->dev_lock);
-
-	memcpy(sc->buf, save_cmd, sizeof(save_cmd));
-	sc->transmit(sc, sizeof(save_cmd));
-
-	sx_xunlock(&sc->dev_lock);
-
-	return (0);
-}
 
 int32_t
 tpm20_get_timeout(uint32_t command)
