@@ -987,6 +987,10 @@ cpufreq_curr_sysctl(SYSCTL_HANDLER_ARGS)
 			"cpufreq: need to increase CF_MAX_LEVELS\n");
 			break;
 		}
+		if (count == 0) {
+			error = ENXIO;
+			break;
+		}
 		best = 0;
 		bdiff = 1 << 30;
 		for (i = 0; i < count; i++) {
@@ -997,6 +1001,8 @@ cpufreq_curr_sysctl(SYSCTL_HANDLER_ARGS)
 			}
 		}
 		error = CPUFREQ_SET(devs[n], &levels[best], CPUFREQ_PRIO_USER);
+		if (error != 0)
+			break;
 	}
 
 out:
