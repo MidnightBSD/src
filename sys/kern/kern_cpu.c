@@ -570,12 +570,18 @@ cf_get_method(device_t dev, struct cf_level *level)
 	 * We couldn't find an exact match, so attempt to estimate and then
 	 * match against a level.
 	 */
+	if (count <= 0) {
+		error = ENXIO;
+		goto out;
+	}
 	pc = cpu_get_pcpu(dev);
 	if (pc == NULL) {
 		error = ENXIO;
 		goto out;
 	}
-	cpu_est_clockrate(pc->pc_cpuid, &rate);
+	error = cpu_est_clockrate(pc->pc_cpuid, &rate);
+	if (error != 0)
+		goto out;
 	rate /= 1000000;
 	bdiff = 1 << 30;
 	for (i = 0; i < count; i++) {
