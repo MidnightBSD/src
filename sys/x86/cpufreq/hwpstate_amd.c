@@ -560,8 +560,12 @@ hwpstate_get_info_from_acpi_perf(device_t dev, device_t perf_dev)
 		HWPSTATE_DEBUG(dev, "error: CPUFREQ_DRV_SETTINGS.\n");
 		goto out;
 	}
+	if (count <= 0 || count > AMD_10H_11H_MAX_STATES) {
+		HWPSTATE_DEBUG(dev, "invalid ACPI _PSS count %d.\n", count);
+		error = ENXIO;
+		goto out;
+	}
 	sc = device_get_softc(dev);
-	sc->cfnum = count;
 	hwpstate_set = sc->hwpstate_settings;
 	for (i = 0; i < count; i++) {
 		if (i == perf_set[i].spec[0]) {
@@ -576,6 +580,7 @@ hwpstate_get_info_from_acpi_perf(device_t dev, device_t perf_dev)
 			goto out;
 		}
 	}
+	sc->cfnum = count;
 out:
 	if (perf_set)
 		free(perf_set, M_TEMP);
