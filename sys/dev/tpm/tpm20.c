@@ -202,8 +202,13 @@ tpm20_init(struct tpm_sc *sc)
 	args.mda_mode = TPM_CDEV_PERM_FLAG;
 	args.mda_si_drv1 = sc;
 	result = make_dev_s(&args, &sc->sc_cdev, TPM_CDEV_NAME);
-	if (result != 0)
-		tpm20_release(sc);
+	if (result != 0) {
+		cv_destroy(&sc->buf_cv);
+		sx_destroy(&sc->dev_lock);
+		free(sc->buf, M_TPM20);
+		sc->buf = NULL;
+		return (result);
+	}
 
 #ifdef TPM_HARVEST
 	random_harvest_register_source(RANDOM_PURE_TPM);
@@ -211,6 +216,7 @@ tpm20_init(struct tpm_sc *sc)
 	    tpm20_harvest, sc);
 	taskqueue_enqueue_timeout(taskqueue_thread, &sc->harvest_task, 0);
 #endif
+	sc->common_initialized = true;
 
 	return (result);
 
@@ -219,6 +225,9 @@ tpm20_init(struct tpm_sc *sc)
 void
 tpm20_release(struct tpm_sc *sc)
 {
+
+	if (!sc->common_initialized)
+		return;
 
 #ifdef TPM_HARVEST
 	if (device_is_attached(sc->dev))
@@ -233,6 +242,7 @@ tpm20_release(struct tpm_sc *sc)
 	cv_destroy(&sc->buf_cv);
 	if (sc->sc_cdev != NULL)
 		destroy_dev(sc->sc_cdev);
+	sc->common_initialized = false;
 }
 
 int
