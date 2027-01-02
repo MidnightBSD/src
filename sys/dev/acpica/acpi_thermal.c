@@ -1025,7 +1025,8 @@ acpi_tz_cpufreq_update(struct acpi_tz_softc *sc, int req)
 {
     device_t dev;
     struct cf_level *levels;
-    int num_levels, error, freq, desired_freq, perf, i;
+    int num_levels, error, freq, desired_freq, i;
+    int64_t perf;
 
     levels = malloc(CPUFREQ_MAX_LEVELS * sizeof(*levels), M_TEMP, M_NOWAIT);
     if (levels == NULL)
@@ -1055,13 +1056,23 @@ acpi_tz_cpufreq_update(struct acpi_tz_softc *sc, int req)
 	goto out;
     }
 
+    /*
+     * Leave an existing throttle in place if the provider returns an
+     * unusable sample.  The cooling thread will try again at the next poll.
+     */
+    if (num_levels <= 0 || num_levels > CPUFREQ_MAX_LEVELS || freq <= 0)
+	goto out;
+    for (i = 0; i < num_levels; i++)
+	if (levels[i].total_set.freq <= 0)
+	    goto out;
+
     /* Calculate the desired frequency as a percent of the max frequency. */
-    perf = 100 * freq / levels[0].total_set.freq - req;
+    perf = (int64_t)100 * freq / levels[0].total_set.freq - req;
     if (perf < 0)
 	perf = 0;
     else if (perf > 100)
 	perf = 100;
-    desired_freq = levels[0].total_set.freq * perf / 100;
+    desired_freq = (int64_t)levels[0].total_set.freq * perf / 100;
 
     if (desired_freq < freq) {
 	/* Find the closest available frequency, rounding down. */
